@@ -131,6 +131,31 @@ fn describe(args: &Args, build: Build) -> Result<Fork, String> {
     })
 }
 
+/// Moves upstream's licence text to `LICENSES/` when the fork's `LICENSE` is
+/// the AGPL.
+fn move_upstream_licence(clone: &Path, spdx: &str) -> Result<(), String> {
+    let target = render::upstream_licence(spdx);
+    if target == "LICENSE" {
+        return Ok(());
+    }
+    let source = [
+        "LICENSE",
+        "LICENSE.txt",
+        "LICENSE.md",
+        "LICENCE",
+        "LICENCE.txt",
+        "LICENCE.md",
+        "COPYING",
+    ]
+    .iter()
+    .map(|name| clone.join(name))
+    .find(|path| path.is_file())
+    .ok_or("upstream's licence file isn't at the root: move its text to LICENSES/ by hand")?;
+    let target = clone.join(target);
+    fs::create_dir_all(clone.join("LICENSES")).map_err(|e| e.to_string())?;
+    fs::rename(&source, &target).map_err(|e| format!("{}: {e}", source.display()))
+}
+
 /// How the clone builds: `--gradle-dir` if given, Flutter with a root
 /// `pubspec.yaml` and an `android/` folder, else the folder with `gradlew`.
 fn find_build(clone: &Path, gradle_dir: &Option<String>) -> Result<Build, String> {
@@ -314,10 +339,17 @@ fn adopt(args: &Args) -> Result<(), String> {
         ],
     )?;
     fork.build = find_build(&clone, &args.gradle_dir)?;
-    for (path, text) in render::files(&fork) {
+    move_upstream_licence(&clone, &fork.upstream_spdx)?;
+    for (path, mut text) in render::files(&fork) {
         let target = clone.join(&path);
-        if target.exists() && path != "NOTICE" {
-            println!("replaces upstream's {path}: review the diff");
+        if target.exists() {
+            if path == "NOTICE" {
+                // Apache-2.0 section 4(d): upstream's NOTICE stays
+                let upstream = fs::read_to_string(&target).map_err(|e| format!("{path}: {e}"))?;
+                text = format!("{}\n\n\n{text}", upstream.trim_end());
+            } else {
+                println!("replaces upstream's {path}: review the diff");
+            }
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
