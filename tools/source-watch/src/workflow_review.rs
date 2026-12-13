@@ -63,7 +63,7 @@ impl Review {
     ) -> Result<bool, String> {
         let tip = gh.commit(repo, branch)?;
         if !revision(&tip) {
-            return Err("invalid Dev default branch revision".into());
+            return Err("invalid Infra default branch revision".into());
         }
         let path = self.path();
         let matches = |rev: &str| -> Result<bool, String> {

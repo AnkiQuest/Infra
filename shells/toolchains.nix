@@ -44,6 +44,9 @@
   ndkRules = "28.2.13676358";
   # NDK r29: `ndk` in AnkiQuest/Anki-Android-Backend gradle/libs.versions.toml.
   ndkBackend = "29.0.14206865";
+  # CMake: externalNativeBuild's cmake version in AnkiQuest/Hoshi-Reader-Android
+  # app/build.gradle.kts. AGP takes only that exact version from the SDK.
+  cmake = "3.31.6";
 
   # The system image the optional emulator runs.
   emulatorImage = {
@@ -105,6 +108,7 @@
       buildToolsVersions = androidBuildTools;
       includeNDK = included.${ndk};
       ndkVersions = [ndkRules ndkBackend];
+      cmakeVersions = [cmake];
       includeEmulator = included.${emulator};
       includeSystemImages = included.${emulator};
       systemImageTypes = [emulatorImage.type];

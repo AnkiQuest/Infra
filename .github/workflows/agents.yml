@@ -9,7 +9,7 @@
 # it. CLAUDE.md is "@AGENTS.md" in every repository. Where either file
 # differs from the repository's branch, the job commits both and pushes the
 # commit to that branch as a fast-forward: the rules were reviewed in
-# Dev, and the token's account bypasses the branch's ruleset.
+# Infra, and the token's account bypasses the branch's ruleset.
 # A refused push is tried once more on the latest branch; refused again, the
 # commit goes to branch agents-sync and one pull request with auto-merge on,
 # and the job summary says so. A later run merges that pull request with
@@ -62,7 +62,7 @@ env:
       "AnkiQuest/AnkiDroid-Wear",
       "AnkiQuest/anki-core-i18n",
       "AnkiQuest/anki-desktop-ftl",
-      "AnkiQuest/Dev",
+      "AnkiQuest/Infra",
       "AnkiQuest/AnkiQuest.github.io"
     ]
 
@@ -98,7 +98,7 @@ jobs:
         run: |
           gh auth setup-git
           source_sha=$(git -C dev rev-parse HEAD)
-          title="chore(agents): update AGENTS.md from Dev"
+          title="chore(agents): update AGENTS.md from Infra"
           failed=0
 
           for repo in $(jq -r '.[]' <<<"$TARGETS"); do
@@ -113,12 +113,12 @@ jobs:
               echo "::error::$repo: fork-sync agents failed"; failed=1; continue
             fi
             echo "@AGENTS.md" > claude.md
-            echo "Generated from AnkiQuest/Dev $source_sha. Change the rules there, not here: agents/shared.md for all repositories, agents/repos/${repo#*/}.md for this one.
+            echo "Generated from AnkiQuest/Infra $source_sha. Change the rules there, not here: agents/shared.md for all repositories, agents/repos/${repo#*/}.md for this one.
 
-          AnkiQuest/Dev pushes these updates to $branch directly. It opened this pull request because the push was refused; a later run of its agents job merges it once its checks pass." > body.md
+          AnkiQuest/Infra pushes these updates to $branch directly. It opened this pull request because the push was refused; a later run of its agents job merges it once its checks pass." > body.md
 
             source-watch land "$repo" agents-sync "$title" \
-              "Generated from AnkiQuest/Dev $source_sha: agents/shared.md and agents/repos/${repo#*/}.md." \
+              "Generated from AnkiQuest/Infra $source_sha: agents/shared.md and agents/repos/${repo#*/}.md." \
               body.md "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/land" \
               AGENTS.md=agents.md CLAUDE.md=claude.md || failed=1
           done

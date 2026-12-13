@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! source-watch: the watched sources of AnkiQuest/Dev's sync and watch
+//! source-watch: the watched sources of AnkiQuest/Infra's sync and watch
 //! jobs (.github/workflows/sync.yml).
 //!
 //!   source-watch matrix <forks.json> <watched.json>
@@ -14,7 +14,7 @@
 //! each watched source in mode "merge".
 //!
 //! report acts on each entry of <watched.json> by its mode (see report.rs):
-//! an issue in its target, or in <fallback> (AnkiQuest/Dev) where the
+//! an issue in its target, or in <fallback> (AnkiQuest/Infra) where the
 //! target has issues disabled, for "port"; a pull request moving the pin,
 //! prepared in the directory <workdir>, for "pin"; or a draft pull request
 //! for selected patches ("draft") or the filtered fork history ("history").

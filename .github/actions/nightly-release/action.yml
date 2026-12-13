@@ -9,7 +9,7 @@ description: >-
 # next run can update. Every GitHub API call is retried with backoff, since
 # the release API answers 5xx now and then. The job needs contents: write.
 #
-#   - uses: AnkiQuest/Dev/.github/actions/nightly-release@master
+#   - uses: AnkiQuest/Infra/.github/actions/nightly-release@master
 #     with:
 #       title: AnkiQuest nightly
 #       notes: Built from ${{ github.sha }}.

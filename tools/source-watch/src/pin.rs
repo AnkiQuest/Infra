@@ -133,7 +133,7 @@ pub fn body(bump: &Bump) -> String {
          {}\n\n\
          CI here builds against the new commit. Fix what it breaks on `{branch}`; \
          the next run moves the pin on top of the fixes.\n\n\
-         Opened by AnkiQuest/Dev.",
+         Opened by AnkiQuest/Infra.",
         short(from),
         short(to),
         compare.total,
@@ -292,6 +292,6 @@ fsrs = {{ git = \"https://github.com/open-spaced-repetition/fsrs-rs-extra.git\",
         assert!(b.contains("- 1001234567 commit 10\n"));
         assert!(!b.contains("commit 9\n"));
         assert!(b.contains("Fix what it breaks on `sync/open-spaced-repetition/fsrs-rs-main`"));
-        assert!(b.ends_with("Opened by AnkiQuest/Dev."));
+        assert!(b.ends_with("Opened by AnkiQuest/Infra."));
     }
 }

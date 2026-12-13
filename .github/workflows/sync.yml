@@ -25,7 +25,7 @@
 # request moving the pin to the source's head, from sync/<owner>/<repo>-<ref>,
 # and the pin in the target's default branch is what is reviewed. "port":
 # changes that need a person (a different codebase, or a release step); one
-# open issue in the fork it feeds (in Dev, titled with the fork,
+# open issue in the fork it feeds (in Infra, titled with the fork,
 # where the fork has issues disabled), closed once `reviewed` is updated.
 # "history": rebuild the donor's complete history without the excluded
 # model files and open a draft. A change under .github waits for a reviewed

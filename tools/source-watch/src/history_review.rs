@@ -150,7 +150,7 @@ pub(crate) fn prepare(
          Filtered source tip: `{filtered}`  \nProtected target: `{base}`  \nFilter version: `{version}`\n\n\
          Rewrote {rewritten} commits, reused {reused} trusted history frontiers and omitted {omitted} distinct excluded blobs.\n\n\
          {}Use **Create a merge commit** after review and passing checks. The next update verifies that the accepted filtered tip is reachable from the protected target. Squashing or rebasing the branch loses that ancestry.\n\n\
-         Opened by AnkiQuest/Dev.",
+         Opened by AnkiQuest/Infra.",
         history.credit_notes,
         source = checkpoint.source,
         tip = checkpoint.to,

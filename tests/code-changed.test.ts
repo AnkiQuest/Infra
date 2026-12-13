@@ -18,9 +18,11 @@ function defaultDocs(): string {
   return block[1].replace(/^ {6}/gm, '');
 }
 
-// Each path's kind, docs or code, under the given globs.
-function sort(globs: string, paths: string[]): Record<string, string> {
-  const out = execFileSync('bash', [MATCH], {input: paths.join('\n') + '\n', env: {...process.env, GLOBS: globs}, encoding: 'utf8'});
+// Each path's kind, docs, code or other, under the given docs globs and
+// `paths` globs.
+function sort(globs: string, paths: string[], only = ''): Record<string, string> {
+  const env = {...process.env, GLOBS: globs, PATHS: only};
+  const out = execFileSync('bash', [MATCH], {input: paths.join('\n') + '\n', env, encoding: 'utf8'});
   return Object.fromEntries(out.trimEnd().split('\n').map(line => line.split('\t').reverse()));
 }
 
@@ -73,4 +75,15 @@ test('blank lines, comments and surrounding space in the globs are ignored', () 
 
 test('without globs every path is code', () => {
   check('', [], ['README.md', 'docs/a.txt']);
+});
+
+test('with paths, code outside them is other and docs stay docs', () => {
+  const kinds = sort('**/*.md', ['.github/workflows/ci.yml', '.github/README.md', 'src/main.rs', 'flake.nix'], '.github/**\n# a comment\n');
+  assert.deepEqual(kinds, {
+    '.github/workflows/ci.yml': 'code', '.github/README.md': 'docs', 'src/main.rs': 'other', 'flake.nix': 'other',
+  });
+});
+
+test('blank paths are no paths: every non-docs path is code', () => {
+  assert.deepEqual(sort('**/*.md', ['a.rs', 'b.md'], '\n  \n# only a comment\n'), {'a.rs': 'code', 'b.md': 'docs'});
 });

@@ -12,7 +12,7 @@
 #
 #   jobs:
 #     banner:
-#       uses: AnkiQuest/Dev/.github/workflows/banner.yml@master
+#       uses: AnkiQuest/Infra/.github/workflows/banner.yml@master
 #
 # The caller grants `contents: read`, the default; the job needs no more.
 name: Banner
@@ -68,7 +68,7 @@ jobs:
 
       - name: Install the tools
         working-directory: ${{ runner.temp }}
-        run: cargo install --locked --git https://github.com/AnkiQuest/Dev --branch master --root . ankiquest-ci ankiquest-banner
+        run: cargo install --locked --git https://github.com/AnkiQuest/Infra --branch master --root . ankiquest-ci ankiquest-banner
 
       # A caller that consumes Art stages the release its
       # ankiquest-art.json pins, from the repository the pin names; the

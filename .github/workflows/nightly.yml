@@ -300,7 +300,7 @@ jobs:
           \`ankiquest.dev.shells\` lists, run once:
 
           \`\`\`sh
-          sudo nixos-rebuild switch --flake github:AnkiQuest/Dev#ankiquest-wsl
+          sudo nixos-rebuild switch --flake github:AnkiQuest/Infra#ankiquest-wsl
           \`\`\`
 
           Then follow the README from "Clone the repositories".
@@ -325,9 +325,9 @@ jobs:
       # Updates the release in place: moves the tag to this commit and drops
       # the previous nightly's other assets.
       - name: Publish nightly
-        uses: AnkiQuest/Dev/.github/actions/nightly-release@master
+        uses: AnkiQuest/Infra/.github/actions/nightly-release@master
         with:
-          title: AnkiQuest/Dev nightly
+          title: AnkiQuest/Infra nightly
           notes-file: notes.md
           files: |
             ${{ env.IMAGE }}

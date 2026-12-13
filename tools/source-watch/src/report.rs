@@ -4,7 +4,7 @@
 //!
 //! - port: one issue while the source has changes past `reviewed`, closed
 //!   once it has none. A target with issues disabled gets its issue in
-//!   AnkiQuest/Dev instead, titled with the target.
+//!   AnkiQuest/Infra instead, titled with the target.
 //! - pin: one pull request moving the target's Cargo.toml pin to the
 //!   source's head, from the source's sync branch.
 //! - draft: propose selected source patches in a draft based on the target.
@@ -406,7 +406,7 @@ impl<G: GitHub, W: Workspace> Watch<'_, G, W> {
 
         // Reviewed: close what is left
         if current == reviewed {
-            let comment = format!("Reviewed up to {current} in AnkiQuest/Dev sync/watched.json.");
+            let comment = format!("Reviewed up to {current} in AnkiQuest/Infra sync/watched.json.");
             self.close(entry, &issues, &comment)?;
             return Ok(format!("{}: nothing new", entry.label()));
         }
@@ -522,7 +522,7 @@ impl<G: GitHub, W: Workspace> Watch<'_, G, W> {
     fn merge(&self, entry: &Entry) -> Result<String, String> {
         let branch = entry.branch();
         let comment = format!(
-            "The sync job of AnkiQuest/Dev now merges {} into {} in pull requests from `{branch}`.",
+            "The sync job of AnkiQuest/Infra now merges {} into {} in pull requests from `{branch}`.",
             entry.label(),
             entry.target
         );
@@ -622,9 +622,9 @@ impl<G: GitHub, W: Workspace> Watch<'_, G, W> {
             "Source: https://github.com/{source} ({}). Why we watch it: {}.\n\n\
              {filed_here}{details}\n\n\
              Port what we need (or decide to skip it), then set `reviewed` for this source \
-             in AnkiQuest/Dev `sync/watched.json` to `{current}`. \
+             in AnkiQuest/Infra `sync/watched.json` to `{current}`. \
              This issue closes on the next run.\n\n\
-             Opened by AnkiQuest/Dev.",
+             Opened by AnkiQuest/Infra.",
             entry.rev, entry.why
         ))
     }
@@ -648,7 +648,7 @@ mod tests {
     use crate::github::{Commit, Compare, DraftPull, Pull};
     use crate::source_port::Proposal;
 
-    const SYNC: &str = "AnkiQuest/Dev";
+    const SYNC: &str = "AnkiQuest/Infra";
     const ANKI: &str = "AnkiQuest/AnkiQuest-Anki";
     const ANDROID: &str = "AnkiQuest/AnkiQuest-Android";
     const OLD: &str = "8c2bd5300cdbcf9e70f1b26b0b61c06190aca71e";
@@ -1641,12 +1641,12 @@ mod tests {
             )
             .unwrap();
         assert!(body.contains(
-            "Filed in AnkiQuest/Dev because AnkiQuest/AnkiQuest-Anki has issues disabled."
+            "Filed in AnkiQuest/Infra because AnkiQuest/AnkiQuest-Anki has issues disabled."
         ));
         assert!(body.contains("60 new commits since `8c2bd5300c` (latest 50 below)"));
         assert!(body.contains("- 10617683ad commit 10\n"));
         assert!(!body.contains("commit 9\n"));
-        assert!(body.ends_with("Opened by AnkiQuest/Dev."));
+        assert!(body.ends_with("Opened by AnkiQuest/Infra."));
     }
 
     #[test]
@@ -1664,7 +1664,7 @@ mod tests {
         assert_eq!(
             gh.writes(),
             vec![format!(
-                "close {ANDROID}#7: Reviewed up to {OLD} in AnkiQuest/Dev sync/watched.json."
+                "close {ANDROID}#7: Reviewed up to {OLD} in AnkiQuest/Infra sync/watched.json."
             )]
         );
     }
@@ -1897,7 +1897,7 @@ mod tests {
         assert_eq!(
             gh.writes(),
             vec![format!(
-                "close {SYNC}#6: The sync job of AnkiQuest/Dev now merges JSchoreels/anki main into {ANKI} in pull requests from `sync/JSchoreels/anki-main`."
+                "close {SYNC}#6: The sync job of AnkiQuest/Infra now merges JSchoreels/anki main into {ANKI} in pull requests from `sync/JSchoreels/anki-main`."
             )]
         );
 

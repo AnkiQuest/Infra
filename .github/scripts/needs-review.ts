@@ -1,5 +1,5 @@
 // "Needs Review" marks a pull request that waits on a reviewer. The jobs in
-// pr-labels.yml load this file from a checkout of AnkiQuest/Dev's master;
+// pr-labels.yml load this file from a checkout of AnkiQuest/Infra's master;
 // tests/labels.test.ts tests it.
 //
 // It reads the pull request and its reviews from the GitHub API and never
