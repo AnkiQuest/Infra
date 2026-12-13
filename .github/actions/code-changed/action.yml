@@ -1,7 +1,8 @@
 name: Code changed
 description: >-
   Tells whether a change touched anything besides documentation: output
-  `code` is 'false' only when every changed file matches a docs glob.
+  `code` is 'false' only when every changed file matches a docs glob, or,
+  with `paths`, when no other changed file matches a `paths` glob.
 
 # Jobs that cost time take `needs: changes` and
 # `if: needs.changes.outputs.code == 'true'`; a job skipped by `if` counts
@@ -14,6 +15,8 @@ description: >-
 # API error and a diff too large to list are 'true'. The job needs
 # contents: read; pull requests of more than 300 files also need
 # pull-requests: read, else they are 'true'. match.sh holds the glob rules.
+# A job that reads only some files (a lint of .github, a check of a few
+# images) names them in `paths`, so a change elsewhere is 'false' for it.
 #
 #   jobs:
 #     changes:
@@ -22,7 +25,7 @@ description: >-
 #         code: ${{ steps.changed.outputs.code }}
 #       steps:
 #         - id: changed
-#           uses: AnkiQuest/Dev/.github/actions/code-changed@master
+#           uses: AnkiQuest/Infra/.github/actions/code-changed@master
 inputs:
   docs:
     description: Globs of documentation files, one per line. `**` spans directories, `*` and `?` do not.
@@ -35,6 +38,12 @@ inputs:
       .github/pull_request_template.md
   extra-docs:
     description: More documentation globs, one per line, added to `docs`.
+    default: ""
+  paths:
+    description: >-
+      Globs of the files the caller's jobs read, one per line. When set, a
+      changed file that is not documentation counts as code only when it
+      matches one of them.
     default: ""
   token:
     description: The token for the GitHub API.
@@ -53,6 +62,7 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         DOCS: ${{ inputs.docs }}
         EXTRA_DOCS: ${{ inputs.extra-docs }}
+        PATHS: ${{ inputs.paths }}
         MATCH: ${{ github.action_path }}/match.sh
         EVENT: ${{ github.event_name }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -120,7 +130,8 @@ runs:
           reason='no file changed'
         fi
 
-        # Sort the files; any code file makes the change code.
+        # Sort the files; any code file makes the change code. match.sh
+        # reads `paths` from $PATHS.
         code=true
         sorted=''
         if [[ -z $reason ]]; then
@@ -128,8 +139,11 @@ runs:
           if ! grep -q $'^code\t' <<< "$sorted"; then
             code=false
             reason='every changed file is documentation'
+            if grep -q $'^other\t' <<< "$sorted"; then
+              reason='every changed file is documentation or outside paths'
+            fi
           else
-            reason="$(grep -c $'^code\t' <<< "$sorted") of ${#files[@]} files are not documentation"
+            reason="$(grep -c $'^code\t' <<< "$sorted") of ${#files[@]} files are code"
           fi
         fi
         echo "code=$code" >> "$GITHUB_OUTPUT"

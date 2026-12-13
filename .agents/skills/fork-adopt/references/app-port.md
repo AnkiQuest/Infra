@@ -12,7 +12,8 @@ The reference is AnkiQuest/garmanki: diff its `master` against sypianski/garmank
 - Port garmanki's `FlashcardApp` list (AnkiDroid and AnkiQuest), its resolver and the signing-key `ProviderCheck`.
 - Route every provider call, permission and Intent (reviewer, deck picker) through the chosen app.
 - Let the user choose AnkiQuest when both are installed, in upstream's UI style.
-- Make the build accept `-PabiSplits=true`: one APK per ABI plus a universal one, as garmanki's build file does. The nightly workflow passes it.
+- Gradle apps: make the build accept `-PabiSplits=true`: one APK per ABI plus a universal one, as garmanki's build file does. The nightly workflow passes it. Flutter apps need nothing: the shared workflow uses `--split-per-abi`.
+- Flutter apps: the provider and Intent calls live in Kotlin under `android/` (a method channel or the plugin upstream uses); port garmanki's resolver and `ProviderCheck` there, and the app choice in Dart.
 - Tests like garmanki's `FlashcardAppResolverTest`, `ProviderCheckTest` and `FlashcardAppManifestTest`.
 - A README note that this is AnkiQuest's fork, as garmanki's.
 - Upstream's language and code style. New files carry the SPDX header NOTICE names, and NOTICE lists them.
@@ -26,7 +27,7 @@ Both use upstream's style and licence and no AnkiQuest SPDX headers.
 
 ## Checks
 
-Run `./gradlew testDebugUnitTest lintDebug` in the Gradle folder. Say what didn't run. Watch the first CI run and fix failures your change caused. Leave runs that wait for approval to hill.
+Run `./gradlew testDebugUnitTest lintDebug` in the Gradle folder, or `flutter analyze` and `flutter test` for a Flutter app. Say what didn't run. Watch the first CI run and fix failures your change caused. Leave runs that wait for approval to hill.
 
 ## Don't
 

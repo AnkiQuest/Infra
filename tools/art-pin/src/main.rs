@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! art-pin: the logic of AnkiQuest/Dev's art job (.github/workflows/art-pins.yml).
+//! art-pin: the logic of AnkiQuest/Infra's art job (.github/workflows/art-pins.yml).
 //! The workflow does the network work with gh and git; this tool decides.
 //!
 //!   art-pin latest [<tag>]           releases JSON on stdin; prints the latest art-<N> tag, at least

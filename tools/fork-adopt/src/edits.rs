@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The text edits that register a fork in Dev. Each finds its place from the
+//! The text edits that register a fork in Infra. Each finds its place from the
 //! third-party list in `agents/shared.md`, so a new fork lands after the last
 //! one, and refuses a fork that is already there.
 
@@ -118,7 +118,7 @@ mod tests {
             upstream_spdx: "MIT".into(),
             repo: "Cards".into(),
             app: "Cards".into(),
-            gradle_dir: ".".into(),
+            build: crate::fork::Build::Gradle(".".into()),
             purpose: "Cards on a watch.".into(),
             ours: Ours::Agpl,
         }
@@ -126,7 +126,7 @@ mod tests {
 
     const SHARED: &str = "| Repository | Upstream | Purpose |\n\
 | garmanki | sypianski/garmanki | Garmin. |\n\
-| Dev | none | Dev. |\n\
+| Infra | none | Infra. |\n\
 ```\n\
 sypianski/garmanki              --pr-->  AnkiQuest/garmanki master\n\
 ```\n\
@@ -143,7 +143,7 @@ sypianski/garmanki              --pr-->  AnkiQuest/garmanki master\n\
     #[test]
     fn adds_the_fork_to_shared() {
         let out = shared(SHARED, &fork(), "AnkiQuest/garmanki").unwrap();
-        assert!(out.contains("| garmanki | sypianski/garmanki | Garmin. |\n| Cards | someone/Cards | Cards on a watch. |\n| Dev"));
+        assert!(out.contains("| garmanki | sypianski/garmanki | Garmin. |\n| Cards | someone/Cards | Cards on a watch. |\n| Infra"));
         assert!(out.contains(
             "master\nsomeone/Cards                   --pr-->  AnkiQuest/Cards master\n```"
         ));
@@ -172,11 +172,11 @@ sypianski/garmanki              --pr-->  AnkiQuest/garmanki master\n\
             "a second run refuses"
         );
 
-        let targets = "      \"AnkiQuest/garmanki\",\n      \"AnkiQuest/Dev\"\n";
+        let targets = "      \"AnkiQuest/garmanki\",\n      \"AnkiQuest/Infra\"\n";
         let out = agents_targets(targets, &fork(), "AnkiQuest/garmanki").unwrap();
         assert_eq!(
             out,
-            "      \"AnkiQuest/garmanki\",\n      \"AnkiQuest/Cards\",\n      \"AnkiQuest/Dev\"\n"
+            "      \"AnkiQuest/garmanki\",\n      \"AnkiQuest/Cards\",\n      \"AnkiQuest/Infra\"\n"
         );
 
         let readme = "| AnkiQuest/garmanki | sypianski/garmanki `master` |\n";

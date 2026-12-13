@@ -2,7 +2,9 @@
 # Sorts paths, one per line on stdin, into docs and code: prints
 # "docs<TAB>path" when the path matches one of the globs in $GLOBS (one per
 # line; blank lines and lines starting with # are ignored), else
-# "code<TAB>path".
+# "code<TAB>path". When $PATHS holds globs too, a path that is not docs
+# and matches none of them is "other<TAB>path": a file the caller's jobs
+# don't read.
 #
 # Globs: `*` and `?` stay within one directory, `**` spans directories and
 # `**/` also matches no directory, so `**/*.md` matches README.md and
@@ -36,27 +38,45 @@ glob_regex() {
   printf '^%s$' "$regex"
 }
 
-# The globs, trimmed, without blank lines and comments.
-regexes=()
-while IFS= read -r glob; do
-  glob=${glob#"${glob%%[![:space:]]*}"}
-  glob=${glob%"${glob##*[![:space:]]}"}
-  if [[ -z $glob || $glob == '#'* ]]; then
-    continue
-  fi
-  regexes+=("$(glob_regex "$glob")")
-done <<< "${GLOBS:-}"
+# The regular expressions of the globs in $1, trimmed, without blank lines
+# and comments, one per line.
+regexes() {
+  local glob
+  while IFS= read -r glob; do
+    glob=${glob#"${glob%%[![:space:]]*}"}
+    glob=${glob%"${glob##*[![:space:]]}"}
+    if [[ -z $glob || $glob == '#'* ]]; then
+      continue
+    fi
+    glob_regex "$glob"
+    echo
+  done <<< "$1"
+}
+
+# Whether the path in $1 matches one of the regular expressions after it.
+matches() {
+  local path=$1 regex
+  shift
+  for regex in "$@"; do
+    if [[ $path =~ $regex ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+mapfile -t docs < <(regexes "${GLOBS:-}")
+mapfile -t paths < <(regexes "${PATHS:-}")
 
 while IFS= read -r path; do
   if [[ -z $path ]]; then
     continue
   fi
   kind=code
-  for regex in "${regexes[@]}"; do
-    if [[ $path =~ $regex ]]; then
-      kind=docs
-      break
-    fi
-  done
+  if matches "$path" "${docs[@]}"; then
+    kind=docs
+  elif ((${#paths[@]} > 0)) && ! matches "$path" "${paths[@]}"; then
+    kind=other
+  fi
   printf '%s\t%s\n' "$kind" "$path"
 done

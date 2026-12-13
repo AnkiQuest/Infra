@@ -119,7 +119,7 @@ pub struct NewPull {
 }
 
 /// `gh api`, with GH_TOKEN from the environment. One repository may use
-/// another token: the job's own token writes AnkiQuest/Dev's issues.
+/// another token: the job's own token writes AnkiQuest/Infra's issues.
 pub struct Gh {
     own: Option<(String, String)>,
 }

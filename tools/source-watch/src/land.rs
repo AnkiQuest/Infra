@@ -455,7 +455,7 @@ mod tests {
         Change {
             repo: REPO.into(),
             fallback: FALLBACK.into(),
-            title: "chore(agents): update AGENTS.md from Dev".into(),
+            title: "chore(agents): update AGENTS.md from Infra".into(),
             message: "Generated.".into(),
             body: "Body.".into(),
             files: vec![

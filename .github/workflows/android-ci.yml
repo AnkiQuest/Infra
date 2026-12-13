@@ -1,15 +1,19 @@
 # Reusable CI for the Android app forks (AnkiQuest/AnkiconnectAndroid,
-# AnkiQuest/ankidroid-mcp, AnkiQuest/garmanki):
-#   gradle: build, lint and unit tests with Temurin 17, as upstream builds.
-#   nix:    the repository's `nix flake check` and a debug build in its dev
-#           shell (the android-app shell of this repository).
+# AnkiQuest/ankidroid-mcp, AnkiQuest/garmanki, AnkiQuest/AnkiBlock):
+#   gradle:  a Gradle app's build, lint and unit tests with Temurin 17, as
+#            upstream builds.
+#   flutter: a Flutter app's analysis, tests and debug APK, with Flutter
+#            stable and Temurin 17.
+#   nix:     the repository's `nix flake check`, and in its dev shell (this
+#            repository's android or flutter shell) a Gradle debug build or
+#            `flutter --version`.
 #
 # Call it from a workflow with the repository's own triggers:
 #   jobs:
 #     ci:
-#       uses: AnkiQuest/Dev/.github/workflows/android-ci.yml@master
+#       uses: AnkiQuest/Infra/.github/workflows/android-ci.yml@master
 #       with:
-#         working-directory: android
+#         working-directory: android   # or: build: flutter
 #
 # The caller grants `contents: read`, the default; the jobs need no more.
 name: Android CI
@@ -17,14 +21,31 @@ name: Android CI
 on:
   workflow_call:
     inputs:
+      build:
+        description: How the app builds; gradle or flutter.
+        type: string
+        default: gradle
       working-directory:
-        description: The Gradle project's directory.
+        description: The Gradle project's directory. A Flutter app builds from the root.
         type: string
         default: .
       jobs:
-        description: The jobs to run, space-separated; "gradle nix" or one of them.
+        description: >-
+          The jobs to run, space-separated, of "gradle flutter nix". Of gradle
+          and flutter only the one matching build runs.
         type: string
-        default: gradle nix
+        default: gradle flutter nix
+      submodules:
+        description: Submodule paths to check out, recursively, space-separated; empty for none.
+        type: string
+        default: ""
+      shell:
+        description: >-
+          Where Gradle runs: runner (setup-java and setup-gradle) or nix (the
+          repository's own `nix develop` shell, for apps that also need Rust,
+          the NDK or CMake).
+        type: string
+        default: runner
       skip:
         description: >-
           Report the jobs as passed without running them, for a change that
@@ -39,7 +60,7 @@ permissions:
 
 jobs:
   gradle:
-    if: contains(inputs.jobs, 'gradle')
+    if: inputs.build == 'gradle' && contains(inputs.jobs, 'gradle')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -54,15 +75,68 @@ jobs:
         if: ${{ !inputs.skip }}
         with:
           persist-credentials: false
+      - name: Check out the submodules
+        if: ${{ !inputs.skip && inputs.submodules != '' }}
+        working-directory: .
+        env:
+          SUBMODULES: ${{ inputs.submodules }}
+        run: |
+          # SUBMODULES is split into words on purpose: it holds several paths.
+          # shellcheck disable=SC2086
+          git submodule update --init --recursive -- $SUBMODULES
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: ${{ !inputs.skip && inputs.shell == 'runner' }}
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: ${{ !inputs.skip && inputs.shell == 'runner' }}
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: ${{ !inputs.skip && inputs.shell == 'nix' }}
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - if: ${{ !inputs.skip }}
+        env:
+          SHELL_KIND: ${{ inputs.shell }}
+        run: |
+          case "$SHELL_KIND" in
+            runner) ./gradlew assembleDebug lintDebug testDebugUnitTest ;;
+            nix) nix develop -c ./gradlew assembleDebug lintDebug testDebugUnitTest ;;
+            *) echo "::error::shell must be runner or nix"; exit 1 ;;
+          esac
+
+  flutter:
+    if: inputs.build == 'flutter' && contains(inputs.jobs, 'flutter')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Skip
+        if: inputs.skip
+        run: echo "Skipped at the caller's request, such as for a docs-only change."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.skip }}
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         if: ${{ !inputs.skip }}
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ !inputs.skip }}
+        with:
+          channel: stable
+          cache: true
       - if: ${{ !inputs.skip }}
-        run: ./gradlew assembleDebug lintDebug testDebugUnitTest
+        run: flutter pub get
+      # Upstream's own lint infos don't fail the build; warnings and errors do.
+      - if: ${{ !inputs.skip }}
+        run: flutter analyze --no-fatal-infos
+      - if: ${{ !inputs.skip }}
+        run: flutter test
+      - if: ${{ !inputs.skip }}
+        run: flutter build apk --debug
 
   nix:
     if: contains(inputs.jobs, 'nix')
@@ -76,6 +150,14 @@ jobs:
         if: ${{ !inputs.skip }}
         with:
           persist-credentials: false
+      - name: Check out the submodules
+        if: ${{ !inputs.skip && inputs.submodules != '' }}
+        env:
+          SUBMODULES: ${{ inputs.submodules }}
+        run: |
+          # SUBMODULES is split into words on purpose: it holds several paths.
+          # shellcheck disable=SC2086
+          git submodule update --init --recursive -- $SUBMODULES
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         if: ${{ !inputs.skip }}
         with:
@@ -86,5 +168,12 @@ jobs:
       - name: Build in the dev shell
         if: ${{ !inputs.skip }}
         env:
+          BUILD: ${{ inputs.build }}
           DIR: ${{ inputs.working-directory }}
-        run: nix develop -c "$DIR/gradlew" -p "$DIR" assembleDebug
+        run: |
+          case "$BUILD" in
+            gradle) nix develop -c "$DIR/gradlew" -p "$DIR" assembleDebug ;;
+            # The flutter job builds the APK; here the shell must provide Flutter.
+            flutter) nix develop -c flutter --version ;;
+            *) echo "::error::build must be gradle or flutter"; exit 1 ;;
+          esac

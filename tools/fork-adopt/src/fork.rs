@@ -16,11 +16,31 @@ pub struct Fork {
     pub repo: String,
     /// The app's name in the APK name `AnkiQuest-<app>`.
     pub app: String,
-    /// The folder with `gradlew`, relative to the repository root; `.` for the root.
-    pub gradle_dir: String,
+    /// How the app builds.
+    pub build: Build,
     /// One sentence on what the app does, for the repository table.
     pub purpose: String,
     pub ours: Ours,
+}
+
+/// How the app builds, which picks the shared workflows' build and the dev shell.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Build {
+    /// A Gradle app: the folder with `gradlew`, relative to the repository
+    /// root; `.` for the root.
+    Gradle(String),
+    /// A Flutter app: `pubspec.yaml` at the root, the Android project in `android/`.
+    Flutter,
+}
+
+impl Build {
+    /// The folder the build runs in, relative to the repository root.
+    pub fn dir(&self) -> &str {
+        match self {
+            Build::Gradle(dir) => dir,
+            Build::Flutter => ".",
+        }
+    }
 }
 
 impl Fork {

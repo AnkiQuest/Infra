@@ -11,14 +11,13 @@
 # force-pushed. `source-watch land` does this.
 #
 # Runs on the `art-released` repository_dispatch that the release workflow
-# sends (client payload {"tag": "art-<N>", "repository": "<owner>/<name>"};
-# AnkiQuest-Art's sent no repository), every three hours as a fallback, and
-# on demand with an optional tag (empty: the latest release).
+# sends (client payload {"tag": "art-<N>", "repository": "<owner>/<name>"}),
+# every three hours as a fallback, and on demand with an optional tag
+# (empty: the latest release).
 #
-# ART_REPOS lists the repositories that publish Art releases. Art moved from
-# AnkiQuest-Art to AnkiQuest/ankiquest.github.io, which carries on the
-# art-<N> numbering, so the latest release is the highest tag of either. The
-# pin file names the repository it was released from.
+# ART_REPOS lists the repositories that publish Art releases: only
+# AnkiQuest/ankiquest.github.io since AnkiQuest-Art was deleted. The pin file
+# names the repository it was released from.
 #
 # tools/art-pin holds the logic: the latest tag, checking the pin file
 # against the release's SHA256SUMS, comparing and the pull request text.
@@ -60,7 +59,7 @@ jobs:
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
-      ART_REPOS: AnkiQuest/ankiquest.github.io AnkiQuest/AnkiQuest-Art
+      ART_REPOS: AnkiQuest/ankiquest.github.io
     steps:
       - name: Require the sync token
         run: |
@@ -106,7 +105,7 @@ jobs:
           else
             for candidate in $ART_REPOS; do
               at_least=""
-              if [ "$candidate" = "${DISPATCHED_REPO:-AnkiQuest/AnkiQuest-Art}" ]; then
+              if [ "$candidate" = "$DISPATCHED_REPO" ]; then
                 at_least=$DISPATCHED
               fi
               found=$(gh api --paginate "repos/$candidate/releases" | art-pin latest "$at_least")
@@ -153,7 +152,7 @@ jobs:
             git clone -q --depth 1 --filter=blob:none --sparse -b "$branch" "https://github.com/$repo.git" "$dir"
             git -C "$dir" sparse-checkout set --no-cone /ankiquest-art.json
             old="$dir/ankiquest-art.json"
-            { art-pin body "$new" "$old"; echo; echo "AnkiQuest/Dev pushes pin updates to $branch directly. It opened this pull request because the push was refused; a later run of AnkiQuest-Sync merges it once its checks pass."; } > body.md
+            { art-pin body "$new" "$old"; echo; echo "AnkiQuest/Infra pushes pin updates to $branch directly. It opened this pull request because the push was refused; a later run of its art-pins workflow merges it once its checks pass."; } > body.md
 
             source-watch land "$repo" art-release "$title" \
               "The pin file of $REPO release $TAG." \

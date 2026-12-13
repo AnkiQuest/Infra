@@ -417,7 +417,7 @@ impl RangeReview {
             }
         }
         self.dropped_credits.describe(&mut body, source);
-        body.push_str("\nMerge the reviewed branch with a merge commit to keep the filtered source history. The target checkpoint starts the next draft.\n\nOpened by AnkiQuest/Dev.");
+        body.push_str("\nMerge the reviewed branch with a merge commit to keep the filtered source history. The target checkpoint starts the next draft.\n\nOpened by AnkiQuest/Infra.");
         body
     }
 }

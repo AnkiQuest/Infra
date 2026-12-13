@@ -158,8 +158,8 @@
           // nixLdEnv);
         Labels =
           {
-            "org.opencontainers.image.source" = "https://github.com/AnkiQuest/Dev";
-            "org.opencontainers.image.description" = "AnkiQuest/Dev ${name} shell";
+            "org.opencontainers.image.source" = "https://github.com/AnkiQuest/Infra";
+            "org.opencontainers.image.description" = "AnkiQuest/Infra ${name} shell";
           }
           // labels;
       };

@@ -1,8 +1,10 @@
 # Reusable APK release for every AnkiQuest Android app: builds one APK per
-# ABI and a universal one with Gradle ABI splits, signs them, and publishes
+# ABI and a universal one, with Gradle ABI splits or Flutter's
+# --split-per-abi, signs them, and publishes
 # them as the "nightly" pre-release (updated in place) or as the
 # release of the pushed tag. Asset names are fixed:
 #   <name>-<version>-<abi>.apk        for arm64-v8a, armeabi-v7a, x86_64, x86
+#                                     (Flutter builds no x86)
 #   <name>-<version>-universal.apk
 #   SHA256SUMS.txt
 # With an empty version they are <name>-<abi>.apk and <name>-universal.apk.
@@ -12,19 +14,25 @@
 # The caller grants `contents: write`, to publish the release.
 #
 # The caller's Gradle task must write one APK per ABI and a universal one
-# into apk-dir, each file name containing -<abi>- or -universal-.
+# into apk-dir, each file name containing -<abi>- or -universal-. A Flutter
+# app (build: flutter) needs nothing: the gradle-* and apk-dir inputs are
+# ignored.
 #
 #   jobs:
 #     nightly:
-#       uses: AnkiQuest/Dev/.github/workflows/android-release.yml@master
+#       uses: AnkiQuest/Infra/.github/workflows/android-release.yml@master
 #       permissions:
 #         contents: write
 #       with:
 #         name: AnkiQuest-GarmAnki
 #         working-directory: android
 #         gradle-args: -PabiSplits=true
+#         build-type: release
+#         signing: apksigner
+#         key-alias: ankiquest-companions
 #       secrets:
-#         DEBUG_KEYSTORE: ${{ secrets.NIGHTLY_DEBUG_KEYSTORE }}
+#         SIGNING_KEYSTORE: ${{ secrets.COMPANION_RELEASE_KEYSTORE }}
+#         SIGNING_KEY_PASSWORD: ${{ secrets.COMPANION_RELEASE_KEY_PASSWORD }}
 name: Android release
 
 on:
@@ -38,6 +46,10 @@ on:
         description: The version in asset names; "nightly" keeps nightly URLs fixed, empty leaves it out.
         type: string
         default: nightly
+      build:
+        description: How the app builds; gradle or flutter.
+        type: string
+        default: gradle
       release:
         description: >-
           nightly: update the "nightly" pre-release. tag: create the release of
@@ -48,18 +60,24 @@ on:
         description: The Gradle project's directory.
         type: string
         default: .
-      gradle-task:
-        description: The Gradle task that builds the APKs.
+      build-type:
+        description: >-
+          debug or release. A release build is unsigned or signed with a
+          throwaway key, so it needs signing apksigner.
         type: string
-        default: :app:assembleDebug
+        default: debug
+      gradle-task:
+        description: The Gradle task that builds the APKs; empty for :app:assemble<Build-type>.
+        type: string
+        default: ""
       gradle-args:
         description: Further Gradle arguments, such as the property that enables ABI splits.
         type: string
         default: ""
       apk-dir:
-        description: Where the Gradle task writes the APKs, relative to working-directory.
+        description: Where the Gradle task writes the APKs, relative to working-directory; empty for app/build/outputs/apk/<build-type>.
         type: string
-        default: app/build/outputs/apk/debug
+        default: ""
       local-properties:
         description: Lines appended to local.properties before the build.
         type: string
@@ -70,10 +88,27 @@ on:
       java-version:
         type: string
         default: "17"
+      submodules:
+        description: Submodule paths to check out, recursively, space-separated; empty for none.
+        type: string
+        default: ""
+      shell:
+        description: >-
+          Where Gradle runs: runner (setup-java and setup-gradle) or nix (the
+          repository's own `nix develop` shell, for apps that also need Rust,
+          the NDK or CMake).
+        type: string
+        default: runner
+      abis:
+        description: >-
+          gradle only. The ABIs with an APK of their own, space-separated; a
+          universal APK is always expected too.
+        type: string
+        default: arm64-v8a armeabi-v7a x86_64 x86
       signing:
         description: >-
-          debug: Gradle signs; the DEBUG_KEYSTORE secret, if set, becomes the
-          debug key. apksigner: every APK is signed again with SIGNING_KEYSTORE;
+          debug: Gradle signs with the DEBUG_KEYSTORE secret as the debug key;
+          without it only release none works. apksigner: every APK is signed again with SIGNING_KEYSTORE;
           without it a tag fails and a nightly is not published.
         type: string
         default: debug
@@ -139,7 +174,7 @@ on:
         default: 30
     secrets:
       DEBUG_KEYSTORE:
-        description: signing debug. A base64 debug keystore, so each nightly installs over the last.
+        description: signing debug. A base64 debug keystore, so each nightly installs over the last. Required unless release is none.
         required: false
       SIGNING_KEYSTORE:
         description: signing apksigner. The base64 release keystore.
@@ -166,9 +201,17 @@ jobs:
     steps:
       - name: Check inputs
         env:
+          BUILD: ${{ inputs.build }}
           RELEASE: ${{ inputs.release }}
           SIGNING: ${{ inputs.signing }}
+          BUILD_TYPE: ${{ inputs.build-type }}
         run: |
+          case "$BUILD_TYPE" in debug|release) ;; *) echo "::error::build-type must be debug or release"; exit 1 ;; esac
+          if [ "$BUILD_TYPE" = release ] && [ "$SIGNING" != apksigner ]; then
+            echo "::error::a release build needs signing: apksigner"
+            exit 1
+          fi
+          case "$BUILD" in gradle|flutter) ;; *) echo "::error::build must be gradle or flutter"; exit 1 ;; esac
           case "$RELEASE" in nightly|tag|none) ;; *) echo "::error::release must be nightly, tag or none"; exit 1 ;; esac
           case "$SIGNING" in debug|apksigner) ;; *) echo "::error::signing must be debug or apksigner"; exit 1 ;; esac
           if [ "$RELEASE" = tag ] && [ "$GITHUB_REF_TYPE" != tag ]; then
@@ -179,55 +222,111 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check out the submodules
+        if: ${{ inputs.submodules != '' }}
+        env:
+          SUBMODULES: ${{ inputs.submodules }}
+        run: |
+          # SUBMODULES is split into words on purpose: it holds several paths.
+          # shellcheck disable=SC2086
+          git submodule update --init --recursive -- $SUBMODULES
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: inputs.shell == 'runner'
         with:
           distribution: ${{ inputs.java-distribution }}
           java-version: ${{ inputs.java-version }}
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        if: inputs.build == 'gradle' && inputs.shell == 'runner'
         with:
           cache-provider: basic
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+        if: ${{ inputs.build == 'gradle' && inputs.shell == 'nix' }}
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: inputs.build == 'flutter'
+        with:
+          channel: stable
+          cache: true
 
       # Debug builds are signed with ~/.android/debug.keystore. Every runner
       # makes a new one, and Android refuses to install an update signed with
-      # a different key, so a fixed key comes from this secret. Without it the
-      # build still works, but each nightly must be uninstalled first.
+      # a different key, so a fixed key comes from this secret. A published
+      # build without it would make everyone uninstall first, so it fails;
+      # an unpublished one (release: none) may use the runner's key.
       - name: Use the debug signing key
         if: inputs.signing == 'debug'
         env:
           KEYSTORE: ${{ secrets.DEBUG_KEYSTORE }}
+          RELEASE: ${{ inputs.release }}
         run: |
           if [ -z "$KEYSTORE" ]; then
-            echo "::warning::DEBUG_KEYSTORE is not set: these APKs will not install over the previous ones"
+            if [ "$RELEASE" != none ]; then
+              echo "::error::DEBUG_KEYSTORE is not set: published APKs would not install over the previous ones"
+              exit 1
+            fi
+            echo "::notice::DEBUG_KEYSTORE is not set: the runner's own debug key signs these unpublished APKs"
             exit 0
           fi
           mkdir -p ~/.android
           printf '%s' "$KEYSTORE" | base64 --decode > ~/.android/debug.keystore
 
-      - name: Build
+      - name: Build with Gradle
+        if: inputs.build == 'gradle'
         working-directory: ${{ inputs.working-directory }}
         env:
           TASK: ${{ inputs.gradle-task }}
+          BUILD_TYPE: ${{ inputs.build-type }}
           ARGS: ${{ inputs.gradle-args }}
           LOCAL_PROPERTIES: ${{ inputs.local-properties }}
+          SHELL_KIND: ${{ inputs.shell }}
         run: |
+          if [ -z "$TASK" ]; then
+            TASK=":app:assemble${BUILD_TYPE^}"
+          fi
           if [ -n "$LOCAL_PROPERTIES" ]; then
             printf '%s\n' "$LOCAL_PROPERTIES" >> local.properties
           fi
           # ARGS is split into words on purpose: it holds several arguments.
           # shellcheck disable=SC2086
-          ./gradlew "$TASK" $ARGS --no-daemon
+          case "$SHELL_KIND" in
+            runner) ./gradlew "$TASK" $ARGS --no-daemon ;;
+            nix) nix develop -c ./gradlew "$TASK" $ARGS --no-daemon ;;
+            *) echo "::error::shell must be runner or nix"; exit 1 ;;
+          esac
+
+      # One APK per ABI, then the universal one, which Flutter names
+      # app-<build-type>.apk; copy it under the name the next step looks for.
+      - name: Build with Flutter
+        if: inputs.build == 'flutter'
+        env:
+          BUILD_TYPE: ${{ inputs.build-type }}
+        run: |
+          flutter build apk "--$BUILD_TYPE" --split-per-abi
+          flutter build apk "--$BUILD_TYPE"
+          cd build/app/outputs/flutter-apk
+          cp "app-$BUILD_TYPE.apk" "app-universal-$BUILD_TYPE.apk"
 
       # One APK per ABI and the universal one, under their asset names. A pattern
       # with a dash on both sides keeps x86 from matching x86_64.
       - name: Collect APKs
         env:
-          APK_DIR: ${{ inputs.working-directory }}/${{ inputs.apk-dir }}
+          BUILD: ${{ inputs.build }}
+          APK_DIR: ${{ inputs.working-directory }}/${{ inputs.apk-dir || format('app/build/outputs/apk/{0}', inputs.build-type) }}
+          ABIS: ${{ inputs.abis }}
           NAME: ${{ inputs.name }}
           VERSION: ${{ inputs.version }}
         run: |
           shopt -s nullglob
+          variants="$ABIS universal"
+          if [ "$BUILD" = flutter ]; then
+            APK_DIR=build/app/outputs/flutter-apk
+            variants="arm64-v8a armeabi-v7a x86_64 universal"
+          fi
+          echo "VARIANTS=$variants" >> "$GITHUB_ENV"
           mkdir dist
-          for variant in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+          for variant in $variants; do
             matches=("$APK_DIR"/*-"$variant"-*.apk)
             if [ "${#matches[@]}" -ne 1 ]; then
               echo "::error::expected one APK named *-$variant-*.apk in $APK_DIR, found ${#matches[@]}; are ABI splits enabled?"
@@ -323,7 +422,7 @@ jobs:
           done
 
           if [ -n "$MANIFEST" ]; then
-              for variant in arm64-v8a armeabi-v7a x86_64 x86 universal; do
+            for variant in $VARIANTS; do
               file="$prefix-$variant.apk"
               code=$("$BUILD_TOOLS/aapt2" dump badging "$file" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")
               jq -n --arg abi "$variant" --arg name "$file" --argjson size "$(stat -c %s "$file")" --argjson code "$code" \
@@ -355,7 +454,7 @@ jobs:
       # Updates the release in place and retries the release API; see the action.
       - name: Publish the nightly release
         if: steps.nightly.outcome == 'success'
-        uses: AnkiQuest/Dev/.github/actions/nightly-release@master
+        uses: AnkiQuest/Infra/.github/actions/nightly-release@master
         with:
           title: ${{ steps.nightly.outputs.title }}
           notes-file: ${{ runner.temp }}/nightly-notes.md

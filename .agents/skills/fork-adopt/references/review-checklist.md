@@ -7,12 +7,12 @@ Mark each item pass or fail. Report only failures, with file and line.
 - One commit, Conventional Commits subject, body wrapped at 72, ends with `Assisted-by: Claude Opus 5.5`.
 - Every added file has an SPDX header matching NOTICE (AGPL-3.0-or-later, or GPL-2.0-or-later when upstream is GPL-2.0 only).
 - NOTICE names upstream, upstream's licence and every added file.
-- `working-directory` in both workflows and Dependabot's gradle `directory` point at the folder with `gradlew`.
+- Gradle app: `working-directory` in both workflows and Dependabot's gradle `directory` point at the folder with `gradlew`. Flutter app: both workflows pass `build: flutter`, Dependabot uses `pub` at `/`, and `flake.nix` uses the `flutter` shell.
 - `nightly.yml` names the APK `AnkiQuest-<App>` and the release URL uses the fork's name.
 - Upstream workflows that publish or deploy (releases, stores, Pages) have an owner guard; others are untouched.
 - No upstream file was changed except where the PR body says why.
 
-## Dev branch `feat/fork-<repo>`
+## Infra branch `feat/fork-<repo>`
 
 - `sync/forks.json` parses (`jq empty`) and names upstream's real default branch.
 - `sync/README.md`, `.github/workflows/agents.yml` and `agents/shared.md` list the fork once, after the previous last third-party fork.

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: {{SPDX}}
-# Builds debug APKs on every push to master, one per ABI and a universal one,
+# Builds release APKs on every push to master, one per ABI and a universal one,
 # and publishes them as the "nightly" pre-release, replacing the previous one.
 # The newest builds are always at
 #   https://github.com/AnkiQuest/{{REPO}}/releases/download/nightly/AnkiQuest-{{APP}}-nightly-<abi>.apk
 # for arm64-v8a, armeabi-v7a, x86_64, x86 and universal.
-# The job is AnkiQuest/Dev's shared android-release workflow.
+# The job is AnkiQuest/Infra's shared android-release workflow.
 name: Nightly
 
 # A docs-only push changes no APK and builds nothing.
@@ -29,12 +29,16 @@ permissions:
 
 jobs:
   nightly:
-    uses: AnkiQuest/Dev/.github/workflows/android-release.yml@master
+    uses: AnkiQuest/Infra/.github/workflows/android-release.yml@master
     permissions:
       contents: write # replaces the nightly release and its tag
     with:
       name: AnkiQuest-{{APP}}
-      working-directory: {{GRADLE_DIR}}
-      gradle-args: -PabiSplits=true
+{{NIGHTLY_WITH}}
+      build-type: release
+      signing: apksigner
+      key-alias: ankiquest-companions
+      cert-subject: CN=AnkiQuest Companions
     secrets:
-      DEBUG_KEYSTORE: ${{ secrets.NIGHTLY_DEBUG_KEYSTORE }}
+      SIGNING_KEYSTORE: ${{ secrets.COMPANION_RELEASE_KEYSTORE }}
+      SIGNING_KEY_PASSWORD: ${{ secrets.COMPANION_RELEASE_KEY_PASSWORD }}

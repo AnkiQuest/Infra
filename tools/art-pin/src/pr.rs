@@ -74,7 +74,7 @@ pub fn body(new: &Pin, old: &Old) -> String {
     out.push_str("\n\n");
     out.push_str(&assets(new, old));
     out.push_str(&format!(
-        "\nBuilt by {repo}'s release workflow from art reviewed there. Change the art there, not here.\n\nOpened by AnkiQuest/Dev.\n"
+        "\nBuilt by {repo}'s release workflow from art reviewed there. Change the art there, not here.\n\nOpened by AnkiQuest/Infra.\n"
     ));
     out
 }

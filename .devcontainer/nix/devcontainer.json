@@ -1,5 +1,5 @@
 {
-  "name": "AnkiQuest/Dev (Nix)",
+  "name": "AnkiQuest/Infra (Nix)",
   "image": "mcr.microsoft.com/devcontainers/base:3.0.13-noble",
   "features": {
     "ghcr.io/devcontainers/features/nix:1.4.1": {

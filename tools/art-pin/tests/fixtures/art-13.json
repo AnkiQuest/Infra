@@ -1,5 +1,5 @@
 {
-  "_about": "The AnkiQuest-Art release this repository uses. AnkiQuest-Sync updates it when Art publishes a release; don't edit it by hand.",
+  "_about": "The Art release this repository uses. AnkiQuest/Infra updates it when Art publishes a release; don't edit it by hand.",
   "tag": "art-13",
   "commit": "9a8b7c6d5e4f30211203f4e5d6c7b8a99a8b7c6d",
   "assets": {
