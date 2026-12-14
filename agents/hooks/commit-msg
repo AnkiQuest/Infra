@@ -1,0 +1,46 @@
+#!/bin/sh
+# Infra's agent commit signing (agents/shared.md, "Where the identifiers go").
+# Install into a clone with:
+#   cp <infra>/agents/hooks/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+# and name the model identifiers that worked on each commit, comma-separated
+# for several (the sync check exercises every case):
+#   export ANKIQUEST_ASSISTED_BY="GLM 5.3 high"           # or "GPT-6.2-Sol xhigh"
+set -eu
+message_file="${1:-}"
+if [ -z "$message_file" ] || [ ! -f "$message_file" ]; then
+  exit 0
+fi
+
+# Without the environment the hook leaves the message alone: a person committing
+# by hand names no model.
+models="${ANKIQUEST_ASSISTED_BY:-}"
+if [ -z "$models" ]; then
+  exit 0
+fi
+
+# A commit made by an agent carries no Co-authored-by trailer; the models that
+# worked on it go in its Assisted-by trailers alone.
+if grep -q '^Co-authored-by: ' "$message_file"; then
+  echo "agents/hooks/commit-msg: a commit by an agent carries no Co-authored-by trailer; name the models in Assisted-by trailers (agents/shared.md)" >&2
+  exit 1
+fi
+
+tmp="$message_file.signed"
+cp "$message_file" "$tmp"
+# Each identifier names one model and may contain spaces; only the commas separate them.
+printf '%s\n' "$models" | tr ',' '\n' | while IFS= read -r model; do
+  [ -n "$model" ] || continue
+  if ! grep -Fq "Assisted-by: $model" "$tmp"; then
+    # A trailer block follows a blank line; add one when the message does not end
+    # in a trailer or a blank line already.
+    if [ -s "$tmp" ] && [ "$(tail -n 1 "$tmp")" != "" ] && ! tail -n 1 "$tmp" | grep -Eq '^(Assisted-by|Signed-off-by|BREAKING CHANGE):'; then
+      printf '\n' >> "$tmp"
+    fi
+    printf 'Assisted-by: %s\n' "$model" >> "$tmp"
+  fi
+done
+if ! cmp -s "$message_file" "$tmp"; then
+  mv "$tmp" "$message_file"
+else
+  rm -f "$tmp"
+fi
