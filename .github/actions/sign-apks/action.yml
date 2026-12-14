@@ -1,0 +1,51 @@
+name: Sign APKs
+description: >-
+  Signs APKs with one release key and checks that each carries that key
+  alone. Without a keystore a tag fails; any other ref only gets a warning
+  and no `signed` output.
+
+# Replaces Gradle's signature with the v1 to v3 schemes the APK's minSdk
+# needs. No v4 signature: it is a separate .idsig file that only
+# `adb install --incremental` reads.
+#
+#   - id: sign
+#     uses: AnkiQuest/Infra/.github/actions/sign-apks@master
+#     with:
+#       files: dist/*.apk
+#       keystore: ${{ secrets.SIGNING_KEYSTORE }}
+#       password: ${{ secrets.SIGNING_KEY_PASSWORD }}
+#       key-alias: ankiquest-companions
+#       certificate: CN=AnkiQuest Companions
+inputs:
+  files:
+    description: The APKs to sign, one path or glob without spaces per line. A glob may match nothing, but not all of them.
+    required: true
+  keystore:
+    description: The base64 release keystore.
+    default: ""
+  password:
+    description: The password of the keystore and its key.
+    default: ""
+  key-alias:
+    description: The key's alias in the keystore.
+    required: true
+  certificate:
+    description: Text the signer's printed certificate must contain, such as its SHA-256 digest or CN=AnkiQuest.
+    required: true
+outputs:
+  signed:
+    description: "'true' once every APK is signed and checked."
+    value: ${{ steps.sign.outputs.signed }}
+
+runs:
+  using: composite
+  steps:
+    - id: sign
+      shell: bash
+      env:
+        FILES: ${{ inputs.files }}
+        KEYSTORE: ${{ inputs.keystore }}
+        KEY_PASSWORD: ${{ inputs.password }}
+        KEY_ALIAS: ${{ inputs.key-alias }}
+        CERTIFICATE: ${{ inputs.certificate }}
+      run: '"$GITHUB_ACTION_PATH/sign.sh"'

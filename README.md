@@ -377,7 +377,7 @@ Workflows more than one repository runs are reusable workflows in
 | Workflow | Does | Inputs |
 |---|---|---|
 | `android-ci.yml` | Gradle build, lint and unit tests with Temurin 17; `nix flake check` and a debug build in the repository's dev shell | `working-directory`, `jobs` (`gradle nix`, or one of them), `submodules`, `shell` (`runner`, or `nix` to run Gradle in the repository's dev shell), `skip` |
-| `android-release.yml` | One APK per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and a universal one, from Gradle ABI splits, published as the `nightly` pre-release or the pushed tag's release as `<name>-<version>-<abi>.apk` and `<name>-<version>-universal.apk` with `SHA256SUMS.txt`; self-updating apps pick the first of `Build.SUPPORTED_ABIS` with an asset, else universal | `name`, `version` (empty leaves it out of the names), `release` (`nightly`, `tag`, `none`), `working-directory`, `gradle-task`, `gradle-args`, `apk-dir`, `local-properties`, `java-distribution`, `java-version`, `submodules`, `shell` (`runner`, or `nix` for the repository's dev shell), `abis`, `build-type` (`debug` or `release`; release needs `apksigner`), `signing` (`debug` with secret `DEBUG_KEYSTORE`, or `apksigner` with secrets `SIGNING_KEYSTORE`, `SIGNING_KEY_PASSWORD` and `key-alias`, `rotate-from-*`, `rotate-lineage`, `rotate-min-sdk`, `cert-subject`), `expected-version-code`, `aliases`, `manifest`, `manifest-fields`, `title`, `notes`, `notes-file`, `timeout-minutes`; the caller grants `contents: write` |
+| `android-release.yml` | One APK per ABI (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`) and a universal one, from Gradle ABI splits, published as the `nightly` pre-release or the pushed tag's release as `<name>-<version>-<abi>.apk` and `<name>-<version>-universal.apk` with `SHA256SUMS.txt`; self-updating apps pick the first of `Build.SUPPORTED_ABIS` with an asset, else universal | `name`, `version` (empty leaves it out of the names), `release` (`nightly`, `tag`, `none`), `working-directory`, `gradle-task`, `gradle-args`, `apk-dir`, `local-properties`, `java-distribution`, `java-version`, `submodules`, `shell` (`runner`, or `nix` for the repository's dev shell), `abis`, `build-type` (`debug` or `release`; release needs `apksigner`), `signing` (`debug` with secret `DEBUG_KEYSTORE`, or `apksigner` with secrets `SIGNING_KEYSTORE`, `SIGNING_KEY_PASSWORD`, `key-alias` and `cert-subject`), `expected-version-code`, `aliases`, `manifest`, `manifest-fields`, `title`, `notes`, `notes-file`, `timeout-minutes`; the caller grants `contents: write` |
 | `banner.yml` | Draws the README banner and social preview with `ankiquest-banner` and fails unless the committed images have the same pixels; uploads the drawings as the `banner` artifact | `screens-artifact` and `screens-path` (screens not committed), `on-stale` (`fail` or `report`; output `stale`) |
 | `nix-check.yml` | `nix flake check`, the formatter's check, actionlint, zizmor and the caller's commands in its dev shell | `flake` (`.`, or `github:AnkiQuest/Infra` without a flake), `flake-check`, `all-systems`, `format` (paths, empty skips), `actionlint`, `zizmor` (rules in the caller's `.github/zizmor.yml`), `run`, `rust-cache`, `image` (`nixos/nix` on GitHub's runners), `free-disk-space`, `timeout-minutes`, `skip` |
 | `labels.yml`, `pr-labels.yml`, `issue-labels.yml` | Shared label set, review status, newcomers, area labels from `.github/labeler.yml`, and issue triage | Copy `ankiquest-labels.yml` and `pr-scan.yml`. The trusted caller grants `issues: write` for issue labels and `pull-requests: write` for PR labels. |
@@ -480,9 +480,16 @@ nightlies.
       nightly.json
 ```
 
+APKs are signed with the action `.github/actions/sign-apks` (inputs `files`,
+one path or glob per line, `keystore`, `password`, `key-alias`,
+`certificate`). It checks that each APK carries that certificate alone and
+writes no `.idsig` files. `android-release.yml` and AnkiQuest-Android's
+`ankiquest_apk.yml` use it.
+
 `tests/labels.test.ts` tests the label set and the scripts,
-`tests/code-changed.test.ts` the action's glob rules and
-`tests/nightly-release.test.ts` the nightly release against a fake `gh`:
+`tests/code-changed.test.ts` the action's glob rules,
+`tests/nightly-release.test.ts` the nightly release against a fake `gh` and
+`tests/sign-apks.test.ts` the signing against a fake `apksigner`:
 `nix develop .#gallery -c node --experimental-strip-types --test tests/*.test.ts`.
 
 ## README banner and social preview
