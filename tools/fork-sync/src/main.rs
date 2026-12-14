@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//! fork-sync: the logic of AnkiQuest/Dev's sync and agents jobs
+//! fork-sync: the logic of AnkiQuest/Infra's sync and agents jobs
 //! (.github/workflows/sync.yml, agents.yml). The workflows clone, fetch and
 //! push with gh and git; this tool merges and decides. Commands marked (git)
 //! run in the current directory's checkout; those marked (gh) read GitHub

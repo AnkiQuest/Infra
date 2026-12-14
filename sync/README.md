@@ -56,9 +56,9 @@ job changes it only when `upstream.md` changes or a branch's copy is out of
 date (edited by hand, or written in an older format); new upstream text
 arrives with the sync pull request. `CLAUDE.md` is
 `@AGENTS.md` in every repository. Where either differs, it commits both,
-`chore(agents): update AGENTS.md from Dev`, and pushes the commit
+`chore(agents): update AGENTS.md from Infra`, and pushes the commit
 straight to the default branch as a fast-forward: the rules were reviewed in
-Dev, so nobody reviews or merges it again, and the token's
+Infra, so nobody reviews or merges it again, and the token's
 account bypasses the branch's ruleset. See "Landing" below. It runs every three
 hours, on demand, and when a merged change touches `agents/`. The repositories are
 the `TARGETS` list in that workflow; `AGENTS.md` lives on each one's default
@@ -111,7 +111,7 @@ Each entry in `sync/watched.json` has a `mode` that selects how it is updated.
 | `merge` | kuma3's backend `rwkv` (AnkiQuest/Anki-Android-Backend); JSchoreels/anki-core-i18n `fsrs7-i18n` (AnkiQuest/anki-core-i18n) | The `sync` job merges it like an upstream on `sync/<owner>/<repo>-<ref>`. The fork keeps its `AGENTS.md`. | The target branch records which commits have landed. |
 | `pin` | open-spaced-repetition/fsrs-rs `main` (`fsrs` in AnkiQuest-Anki's `Cargo.toml`) | The `watch` job moves the `rev` in `Cargo.toml` to the source's head, runs `cargo update -p <package>`, pushes `sync/<owner>/<repo>-<ref>` and opens or updates one pull request, `chore(deps): bump <package> to <owner>/<repo> <commit>`. With that pull request open, it adds to its branch, so fixes pushed there stay. | The commit the fork's default branch pins. No `reviewed` field. |
 | `history` | JSchoreels/anki `main` and kuma3's core `rwkv` | The watcher reconstructs the complete eligible Git history, then opens a draft for review. | A merge commit preserves the filtered ancestry and its checkpoint. Closing the draft without merging stops that source. |
-| `port` | ankidroid/Anki-Android-Backend's version | A new upstream release opens or updates an issue in the fork it feeds. A fork with issues disabled gets its issue in Dev. | After porting or skipping the update, set `reviewed` to the reported version. The next run closes the issue. |
+| `port` | ankidroid/Anki-Android-Backend's version | A new upstream release opens or updates an issue in the fork it feeds. A fork with issues disabled gets its issue in Infra. | After porting or skipping the update, set `reviewed` to the reported version. The next run closes the issue. |
 
 Both scheduler forks contain trained models without redistribution rights.
 On the first import and every subsequent update, `history` reconstructs
@@ -184,7 +184,7 @@ submodules `.gitmodules` names. The record's tree ID covers both paths:
    `git diff --no-ext-diff --no-textconv --no-renames <protected-commit> <proposed-commit> -- .github .gitmodules`.
    For a conflict, this compares the source side that would be pushed.
    The value `absent` means both paths are missing.
-2. Open a PR in Dev that writes the JSON record from the summary
+2. Open a PR in Infra that writes the JSON record from the summary
    to `sync/workflow-reviews/<target-owner>/<target-repo>/<source-owner>/<source-repo>.json`.
    Include the workflow diff for the reviewer. The record names both repositories
    and the exact old and new workflow trees.
@@ -253,7 +253,7 @@ on the eight forks (the `sync` job pushes upstream and watched sources' commits,
 which may change workflows, to `sync/...` branches; the `watch` job pushes pin
 branches and opens their pull requests in the `pin` entries' targets), Contents and Pull requests read
 and write on the other repositories in `TARGETS` and in `art-consumers.json`, and Contents read on
-AnkiQuest.github.io. The `watch` job writes Dev's own
+AnkiQuest.github.io. The `watch` job writes Infra's own
 issues with the job's `GITHUB_TOKEN`.
 
 - **Mirrors**: Contents and Workflows write on each target in `mirrors.json`

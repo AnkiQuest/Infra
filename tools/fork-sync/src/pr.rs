@@ -88,7 +88,7 @@ pub fn body(names: &Names, status: &Status) -> String {
         ));
     }
 
-    out.push_str("\nOpened by AnkiQuest/Dev.\n");
+    out.push_str("\nOpened by AnkiQuest/Infra.\n");
     out
 }
 
@@ -147,7 +147,7 @@ mod tests {
         assert!(b.contains("outside the merge queue"));
         assert!(!b.contains("## Conflicts"));
         assert!(!b.contains("## Upstream guidance"));
-        assert!(b.ends_with("Opened by AnkiQuest/Dev.\n"));
+        assert!(b.ends_with("Opened by AnkiQuest/Infra.\n"));
     }
 
     #[test]

@@ -11,7 +11,7 @@ runs:
   steps:
     - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
       env:
-        # labels.ts, in the AnkiQuest/Dev checkout this action runs from.
+        # labels.ts, in the AnkiQuest/Infra checkout this action runs from.
         LABELS_SCRIPT: ${{ github.action_path }}/../../scripts/labels.ts
       with:
         retries: 5

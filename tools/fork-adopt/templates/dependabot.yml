@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: {{SPDX}}
 version: 2
 updates:
-  - package-ecosystem: gradle
-    directory: /{{GRADLE_DIR_ROOTED}}
+  - package-ecosystem: {{ECOSYSTEM}}
+    directory: /{{BUILD_DIR_ROOTED}}
     schedule:
       interval: weekly
     groups:
-      gradle:
+      {{ECOSYSTEM}}:
         patterns: ["*"]
     cooldown:
       default-days: 7
@@ -30,7 +30,8 @@ updates:
     commit-message:
       prefix: ci
 
-  # flake.lock, which pins AnkiQuest/Dev, the dev shell's toolchain.
+  # flake.lock, which pins AnkiQuest/Infra, the dev shell's toolchain. Our
+  # own repositories need no cooldown.
   - package-ecosystem: nix
     directory: /
     schedule:
@@ -40,5 +41,6 @@ updates:
         patterns: ["*"]
     cooldown:
       default-days: 7
+      exclude: [ankiquest-dev]
     commit-message:
       prefix: "chore(deps)"

@@ -16,7 +16,7 @@ const workflows = path.join(root, '.github', 'workflows');
 const read = (file: string) => fs.readFileSync(path.join(workflows, file), 'utf8');
 const labels = JSON.parse(fs.readFileSync(path.join(root, 'labels.json'), 'utf8')) as Label[];
 
-// The rule, and where the jobs check it out: AnkiQuest/Dev's master in
+// The rule, and where the jobs check it out: AnkiQuest/Infra's master in
 // ./ankiquest-dev of the calling repository.
 const RULE = path.join(root, '.github', 'scripts', 'needs-review.ts');
 const CHECKOUT = './ankiquest-dev/';
@@ -102,7 +102,7 @@ interface Pull {
 
 // Requires the rule from the checkout path the jobs use.
 function jobRequire(file: string): unknown {
-  assert.ok(file.startsWith(CHECKOUT), `required ${file} outside the AnkiQuest/Dev checkout`);
+  assert.ok(file.startsWith(CHECKOUT), `required ${file} outside the AnkiQuest/Infra checkout`);
   return nodeRequire(path.join(root, file.slice(CHECKOUT.length)));
 }
 
@@ -209,7 +209,7 @@ test('labels.json holds every label the workflows apply, spelled the same', () =
 });
 
 test('the label workflows are reusable and the caller calls each of them', () => {
-  const called = [...read(CALLER).matchAll(/AnkiQuest\/Dev\/\.github\/workflows\/(\S+\.yml)@master/g)].map(match => match[1]);
+  const called = [...read(CALLER).matchAll(/AnkiQuest\/Infra\/\.github\/workflows\/(\S+\.yml)@master/g)].map(match => match[1]);
   const reusable = [...labellingWorkflows()].filter(file => file !== CALLER);
   assert.deepEqual([...called].sort(), [...reusable].sort());
   for (const file of reusable) {
@@ -222,7 +222,7 @@ test('only the read-only workflow emits the required scan check', () => {
   assert.match(read(SCAN), /\n    permissions:\n      pull-requests: read\n/);
   assert.doesNotMatch(read(SCAN), /: write\b|secrets\.|checkout@|download-artifact@/);
   assert.doesNotMatch(read(CALLER), /^\s{2}scan:|pull_request_target:/m);
-  assert.match(read(CALLER), /uses: AnkiQuest\/Dev\/\.github\/actions\/conflict-scan@master/);
+  assert.match(read(CALLER), /uses: AnkiQuest\/Infra\/\.github\/actions\/conflict-scan@master/);
 });
 
 // Run the actual read-only job without waiting between simulated API replies.
@@ -488,11 +488,11 @@ test('one temporarily unavailable pull request leaves the rest of the sweep runn
     [{...add, number: 11}]);
 });
 
-test('the label jobs load their scripts from AnkiQuest/Dev, never pull request code', () => {
+test('the label jobs load their scripts from AnkiQuest/Infra, never pull request code', () => {
   const text = read(PULL_REQUESTS);
   const checkouts = [...text.matchAll(/uses: actions\/checkout@\S+.*\n {8}with:\n((?: {10}.*\n)+)/g)];
   assert.equal(checkouts.length, 1);
-  assert.match(checkouts[0][1], /repository: AnkiQuest\/Dev\n/);
+  assert.match(checkouts[0][1], /repository: AnkiQuest\/Infra\n/);
   assert.match(checkouts[0][1], /ref: master\n/);
   assert.match(checkouts[0][1], /path: ankiquest-dev\n/);
   assert.match(checkouts[0][1], /persist-credentials: false\n/);

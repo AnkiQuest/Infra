@@ -5,7 +5,7 @@
 # Call it from a workflow with the repository's own triggers:
 #   jobs:
 #     check:
-#       uses: AnkiQuest/Dev/.github/workflows/nix-check.yml@master
+#       uses: AnkiQuest/Infra/.github/workflows/nix-check.yml@master
 #       with:
 #         actionlint: true
 #         run: jq empty watched.json
@@ -22,7 +22,7 @@ on:
       flake:
         description: >-
           The flake whose formatter and dev shell are used. A repository
-          without a flake passes github:AnkiQuest/Dev.
+          without a flake passes github:AnkiQuest/Infra.
         type: string
         default: .
       flake-check:

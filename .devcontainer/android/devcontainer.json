@@ -1,5 +1,5 @@
 {
-  "name": "AnkiQuest/Dev android",
+  "name": "AnkiQuest/Infra android",
   "image": "ghcr.io/ankiquest/ankiquest-dev-android:nightly",
   "remoteUser": "dev",
   "workspaceMount": "source=${localWorkspaceFolder},target=/work,type=bind",
