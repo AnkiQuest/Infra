@@ -409,6 +409,9 @@ fn adopt(args: &Args) -> Result<(), String> {
     println!(
         "hill: give COMPANION_RELEASE_KEYSTORE, COMPANION_RELEASE_KEY_PASSWORD and FORK_SYNC_TOKEN access to {full}"
     );
+    println!(
+        "hill: enable Dependabot version updates, off on every new fork: https://github.com/{full}/settings/security_analysis"
+    );
     Ok(())
 }
 

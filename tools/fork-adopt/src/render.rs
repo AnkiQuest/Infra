@@ -229,6 +229,7 @@ Adds the CI, Nix shell, Dependabot and nightly builds every third-party fork has
 Before the first nightly run:\n\n\
 - The `COMPANION_RELEASE_KEYSTORE` and `COMPANION_RELEASE_KEY_PASSWORD` organization secrets need access to {full}.\n\
 - `FORK_SYNC_TOKEN` needs access to {full} for the sync job.\n\
+- Dependabot version updates are off on a new fork: enable them in its settings, under Advanced Security.\n\
 {needs}\n\
 Tests: not run here; CI runs them.\n",
         full = fork.full(),
