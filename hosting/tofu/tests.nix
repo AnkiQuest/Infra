@@ -39,6 +39,7 @@
     tofu = stubTofu;
   };
   apply = lib.getExe stubApps.tofu-apply;
+  passthrough = lib.getExe stubApps.tofu;
 in {
   # Every managed resource has an import block; an ID for each passes the
   # check, and dropping one, emptying one or adding one for an unmanaged
@@ -115,6 +116,49 @@ in {
     run yes -auto-approve
     if [ -s "$TOFU_LOG" ]; then
       echo "FAIL: tofu ran with -auto-approve" >&2
+      exit 1
+    fi
+
+    touch $out
+  '';
+
+  # The generic tofu launcher passes ordinary subcommands through, and
+  # refuses a global option ahead of the subcommand before tofu runs, so
+  # `-chdir=x apply` can't get past the subcommand check.
+  tofu-passthrough = pkgs.runCommand "tofu-passthrough" {nativeBuildInputs = [pkgs.gnugrep];} ''
+    export HOME=$TMPDIR ANKIQUEST_TOFU_DIR=$TMPDIR/work ANKIQUEST_TOFU_STATE=$TMPDIR/state/terraform.tfstate
+    export TF_VAR_state_passphrase=test-passphrase-0123 CLOUDFLARE_API_TOKEN=test
+    export CLOUDFLARE_ACCOUNT_ID=test ANKIQUEST_TOFU_PRIVATE=${private}
+    export TOFU_LOG=$TMPDIR/log
+
+    # Runs the launcher with the given arguments and records whether it
+    # succeeded; the log shows what reached tofu.
+    run() {
+      : >"$TOFU_LOG"
+      status=0
+      ${passthrough} "$@" >output 2>&1 || status=$?
+    }
+
+    run version
+    [ "$status" = 0 ] || { cat output; echo "FAIL: tofu version was refused" >&2; exit 1; }
+    grep -qx version "$TOFU_LOG" || { echo "FAIL: tofu version didn't reach tofu" >&2; exit 1; }
+
+    run -version
+    [ "$status" = 0 ] || { cat output; echo "FAIL: a lone -version was refused" >&2; exit 1; }
+    grep -qx -- -version "$TOFU_LOG" || { echo "FAIL: -version didn't reach tofu" >&2; exit 1; }
+
+    for args in "-chdir=$TMPDIR version" "-chdir=$TMPDIR apply" "-version apply" "-help destroy"; do
+      # shellcheck disable=SC2086
+      run $args
+      if [ "$status" = 0 ] || [ -s "$TOFU_LOG" ]; then
+        echo "FAIL: tofu ran for a leading global option: $args" >&2
+        exit 1
+      fi
+    done
+
+    run apply
+    if [ "$status" = 0 ] || [ -s "$TOFU_LOG" ]; then
+      echo "FAIL: tofu apply got through the launcher" >&2
       exit 1
     fi
 

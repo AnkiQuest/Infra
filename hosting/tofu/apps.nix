@@ -138,8 +138,21 @@
   # Everything but apply and destroy, which go through tofu-apply, and the
   # lock updates, which go through tofu-providers-update: here the lock is
   # a throwaway copy.
+  # The subcommand comes first: OpenTofu takes global options (-chdir
+  # and others) before it, and those would hide it from the check below.
+  # A lone -version or -help needs no subcommand.
   passthroughChecks = ''
     case "''${1:-}" in
+      -version | --version | -v | -help | --help | -h)
+        if [ "$#" -ne 1 ]; then
+          echo "Pass $1 alone, or put the subcommand first: tofu <subcommand> [options]." >&2
+          exit 1
+        fi
+        ;;
+      -*)
+        echo "Put the subcommand first: tofu <subcommand> [options]. Global options are refused: $1" >&2
+        exit 1
+        ;;
       apply | destroy)
         echo "Use tofu-apply; tofu $1 is refused here." >&2
         exit 1
