@@ -30,6 +30,7 @@
 #         build-type: release
 #         signing: apksigner
 #         key-alias: ankiquest-companions
+#         cert-subject: CN=AnkiQuest Companions
 #       secrets:
 #         SIGNING_KEYSTORE: ${{ secrets.COMPANION_RELEASE_KEYSTORE }}
 #         SIGNING_KEY_PASSWORD: ${{ secrets.COMPANION_RELEASE_KEY_PASSWORD }}
@@ -113,29 +114,11 @@ on:
         type: string
         default: debug
       key-alias:
-        description: apksigner only. The alias in SIGNING_KEYSTORE.
+        description: apksigner only, and required there. The alias in SIGNING_KEYSTORE.
         type: string
         default: ""
-      rotate-from-keystore:
-        description: apksigner only. A keystore in the repository with the key rotated from; empty for no rotation.
-        type: string
-        default: ""
-      rotate-from-alias:
-        type: string
-        default: ""
-      rotate-from-password:
-        description: The password of rotate-from-keystore; only for a key whose password is public.
-        type: string
-        default: ""
-      rotate-lineage:
-        description: The signing lineage file in the repository.
-        type: string
-        default: ""
-      rotate-min-sdk:
-        type: string
-        default: "28"
       cert-subject:
-        description: apksigner only. Text the printed certificates must contain, such as CN=AnkiQuest.
+        description: apksigner only, and required there. Text the signer's certificate must contain, such as CN=AnkiQuest.
         type: string
         default: ""
       expected-version-code:
@@ -336,54 +319,23 @@ jobs:
             cp "${matches[0]}" "dist/$NAME${VERSION:+-$VERSION}-$variant.apk"
           done
 
-      # apksigner and aapt2 from the newest build-tools on the runner.
+      # Not published when there is no key; see the action.
+      - name: Sign with the release key
+        id: sign
+        if: inputs.signing == 'apksigner'
+        uses: AnkiQuest/Infra/.github/actions/sign-apks@master
+        with:
+          files: dist/*.apk
+          keystore: ${{ secrets.SIGNING_KEYSTORE }}
+          password: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          key-alias: ${{ inputs.key-alias }}
+          certificate: ${{ inputs.cert-subject }}
+
+      # aapt2 from the newest build-tools on the runner.
       - name: Find build-tools
         run: |
           tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
-
-      - name: Sign with the release key
-        id: sign
-        if: inputs.signing == 'apksigner'
-        env:
-          KEYSTORE: ${{ secrets.SIGNING_KEYSTORE }}
-          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-          RELEASE: ${{ inputs.release }}
-          ALIAS: ${{ inputs.key-alias }}
-          OLD_KEYSTORE: ${{ inputs.rotate-from-keystore }}
-          OLD_ALIAS: ${{ inputs.rotate-from-alias }}
-          OLD_PASSWORD: ${{ inputs.rotate-from-password }}
-          LINEAGE: ${{ inputs.rotate-lineage }}
-          MIN_SDK: ${{ inputs.rotate-min-sdk }}
-          SUBJECT: ${{ inputs.cert-subject }}
-        run: |
-          if [ -z "$KEYSTORE" ]; then
-            if [ "$RELEASE" = tag ]; then
-              echo "::error::SIGNING_KEYSTORE is required to sign a release"
-              exit 1
-            fi
-            echo "::warning::SIGNING_KEYSTORE is not set: the APKs keep Gradle's signature and are not published"
-            exit 0
-          fi
-          keystore="$RUNNER_TEMP/release.jks"
-          printf '%s' "$KEYSTORE" | base64 --decode > "$keystore"
-          trap 'rm -f "$keystore"' EXIT
-
-          # With a previous key, sign with both and the lineage so installs on the old key upgrade.
-          signers=(--ks "$keystore" --ks-key-alias "$ALIAS" --ks-pass env:KEY_PASSWORD)
-          verify=()
-          if [ -n "$OLD_KEYSTORE" ]; then
-            signers=(--ks "$OLD_KEYSTORE" --ks-key-alias "$OLD_ALIAS" --ks-pass env:OLD_PASSWORD
-              --next-signer "${signers[@]}" --lineage "$LINEAGE" --rotation-min-sdk-version "$MIN_SDK")
-            verify=(--min-sdk-version "$MIN_SDK")
-          fi
-
-          for apk in dist/*.apk; do
-            "$BUILD_TOOLS/apksigner" sign "${signers[@]}" "$apk"
-            certs=$("$BUILD_TOOLS/apksigner" verify "${verify[@]}" --print-certs "$apk")
-            grep -qF "$SUBJECT" <<< "$certs"
-          done
-          echo "signed=true" >> "$GITHUB_OUTPUT"
 
       - name: Check the version code
         id: version

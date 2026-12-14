@@ -7,6 +7,7 @@ Mark each item pass or fail. Report only failures, with file and line.
 - One commit, Conventional Commits subject, body wrapped at 72, ends with `Assisted-by: Claude Opus 5.5`.
 - Every added file has an SPDX header matching NOTICE (AGPL-3.0-or-later, or GPL-2.0-or-later when upstream is GPL-2.0 only).
 - NOTICE names upstream, upstream's licence and every added file.
+- Permissive upstream: `LICENSE` is the AGPL and `LICENSES/<SPDX id>.txt` is upstream's text, unchanged. GPL-3.0 upstream: `LICENSE` is unchanged and `LICENSES/AGPL-3.0-or-later.txt` exists. The README's licence section says the same.
 - Gradle app: `working-directory` in both workflows and Dependabot's gradle `directory` point at the folder with `gradlew`. Flutter app: both workflows pass `build: flutter`, Dependabot uses `pub` at `/`, and `flake.nix` uses the `flutter` shell.
 - `nightly.yml` names the APK `AnkiQuest-<App>` and the release URL uses the fork's name.
 - Upstream workflows that publish or deploy (releases, stores, Pages) have an owner guard; others are untouched.

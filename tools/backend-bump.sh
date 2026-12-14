@@ -20,12 +20,21 @@ TESTING="ankiquest-android-backend-testing anki-android-backend-testing"
 # How long `wait` polls; the check runs it with 0
 WAIT_MINUTES=${WAIT_MINUTES:-20}
 
-pom_url() { # <coordinate> <version> -> prints the pom's URL
-  echo "https://repo1.maven.org/maven2/$GROUP_PATH/$1/$2/$1-$2.pom"
+maven_request() { # <repository path> [curl options]
+  local path=$1
+  shift
+  local base response
+  for base in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
+    if response=$(curl -fs --connect-timeout 5 --max-time 15 "$@" "$base/$path"); then
+      printf '%s\n' "$response"
+      return 0
+    fi
+  done
+  return 1
 }
 
 versions() { # <coordinate> -> prints every version its metadata lists
-  curl -sf "https://repo1.maven.org/maven2/$GROUP_PATH/$1/maven-metadata.xml" \
+  maven_request "$GROUP_PATH/$1/maven-metadata.xml" \
     | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' || true
 }
 
@@ -33,7 +42,7 @@ served() { # <version> -> succeeds when all three artefacts' poms are served
   for fam in "$ANDROID" "$CORE" "$TESTING"; do
     ok=0
     for coord in $fam; do
-      if curl -sfI "$(pom_url "$coord" "$1")" > /dev/null; then
+      if maven_request "$GROUP_PATH/$coord/$1/$coord-$1.pom" --head > /dev/null; then
         ok=1
         break
       fi

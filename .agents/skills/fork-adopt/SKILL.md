@@ -40,4 +40,4 @@ Start one subagent (`model: "sonnet"`) with `references/app-port.md` and the for
 
 ## 5. Report
 
-PR links, the licence, and what hill does: give `COMPANION_RELEASE_KEYSTORE`, `COMPANION_RELEASE_KEY_PASSWORD` and `FORK_SYNC_TOKEN` access to the fork, approve the first workflow runs, and review the Infra pull request.
+PR links, the licence, and what hill does: give `COMPANION_RELEASE_KEYSTORE`, `COMPANION_RELEASE_KEY_PASSWORD` and `FORK_SYNC_TOKEN` access to the fork, enable Dependabot version updates in its settings (off on every new fork), approve the first workflow runs, and review the Infra pull request.
