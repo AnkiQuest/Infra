@@ -114,7 +114,7 @@ on:
         type: string
         default: debug
       key-alias:
-        description: apksigner only. The alias in SIGNING_KEYSTORE.
+        description: apksigner only, and required there. The alias in SIGNING_KEYSTORE.
         type: string
         default: ""
       cert-subject:

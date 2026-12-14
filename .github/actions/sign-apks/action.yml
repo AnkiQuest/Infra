@@ -18,7 +18,7 @@ description: >-
 #       certificate: CN=AnkiQuest Companions
 inputs:
   files:
-    description: The APKs to sign, one path or glob per line. A glob may match nothing, but not all of them.
+    description: The APKs to sign, one path or glob without spaces per line. A glob may match nothing, but not all of them.
     required: true
   keystore:
     description: The base64 release keystore.

@@ -97,6 +97,12 @@ test('without a keystore a tag fails and a branch is left unsigned', () => {
   assert.equal(run.apk, '');
 });
 
+test('an empty certificate fails before signing', () => {
+  const run = sign({CERTIFICATE: ''});
+  assert.equal(run.status, 1);
+  assert.equal(run.apk, '');
+});
+
 test('files that match nothing fail', () => {
   assert.equal(sign({FILES: 'none*.apk'}).status, 1);
 });
