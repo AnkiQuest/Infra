@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The files the tool writes: the fork's CI, Nix and Dependabot from
-//! `templates/`, its NOTICE, its `AGENTS.md` section and the pull request bodies.
+//! `templates/`, its licence texts and NOTICE, its `AGENTS.md` section and the pull request bodies.
 
 use crate::fork::{Build, Fork, ORG};
-use crate::licence::Ours;
+use crate::licence::{self, Ours, Texts};
 
 /// A template and where it goes in the fork.
 const TEMPLATES: &[(&str, &str)] = &[
@@ -126,18 +126,40 @@ pub fn files(fork: &Fork) -> Vec<(String, String)> {
         .collect();
     let paths: Vec<&str> = TEMPLATES.iter().map(|(path, _)| *path).collect();
     out.push(("NOTICE".into(), notice(fork, &paths)));
+    match licence::texts(&fork.upstream_spdx) {
+        Texts::AgplFork => out.push(("LICENSE".into(), licence::AGPL_TEXT.into())),
+        Texts::AgplAdditions => out.push((AGPL_BESIDE.into(), licence::AGPL_TEXT.into())),
+        Texts::Upstream => {}
+    }
     out
 }
 
+/// Where the AGPL's text goes when `LICENSE` stays upstream's.
+const AGPL_BESIDE: &str = "LICENSES/AGPL-3.0-or-later.txt";
+
+/// Where upstream's licence text is in the fork.
+pub fn upstream_licence(spdx: &str) -> String {
+    match licence::texts(spdx) {
+        Texts::AgplFork => format!("LICENSES/{spdx}.txt"),
+        Texts::AgplAdditions | Texts::Upstream => "LICENSE".into(),
+    }
+}
+
 fn notice(fork: &Fork, paths: &[&str]) -> String {
+    let upstream_text = upstream_licence(&fork.upstream_spdx);
+    let agpl_text = match licence::texts(&fork.upstream_spdx) {
+        Texts::AgplAdditions => AGPL_BESIDE,
+        Texts::AgplFork | Texts::Upstream => "LICENSE",
+    };
     let licence = match fork.ours {
-        Ours::Agpl => "AnkiQuest's additions are licensed under the GNU Affero General Public\n\
+        Ours::Agpl => format!(
+            "AnkiQuest's additions are licensed under the GNU Affero General Public\n\
 License, version 3 or (at your option) any later version\n\
-(AGPL-3.0-or-later): https://www.gnu.org/licenses/agpl-3.0.html.\n\
+(AGPL-3.0-or-later); {agpl_text} has its text.\n\
 \n\
 The combined app is therefore distributed under AGPL-3.0-or-later; the\n\
-upstream notices in LICENSE stay with upstream's files."
-            .to_string(),
+upstream notices in {upstream_text} stay with upstream's files."
+        ),
         Ours::Gpl2 => "Upstream is GPL-2.0 with no \"or later\" statement, so AGPL code can't be\n\
 combined with it. AnkiQuest's additions are licensed under the GNU General\n\
 Public License, version 2 or (at your option) any later version\n\
@@ -148,7 +170,7 @@ Public License, version 2 or (at your option) any later version\n\
     format!(
         "AnkiQuest changes\n=================\n\n\
 This repository is AnkiQuest's fork of {up}, licensed\n\
-under {spdx} (see LICENSE). Upstream's code keeps that licence\n\
+under {spdx} (see {upstream_text}). Upstream's code keeps that licence\n\
 and its notices.\n\n\
 {licence}\n\n\
 Files added by AnkiQuest (source files carry\n\
@@ -207,6 +229,7 @@ Adds the CI, Nix shell, Dependabot and nightly builds every third-party fork has
 Before the first nightly run:\n\n\
 - The `COMPANION_RELEASE_KEYSTORE` and `COMPANION_RELEASE_KEY_PASSWORD` organization secrets need access to {full}.\n\
 - `FORK_SYNC_TOKEN` needs access to {full} for the sync job.\n\
+- Dependabot version updates are off on a new fork: enable them in its settings, under Advanced Security.\n\
 {needs}\n\
 Tests: not run here; CI runs them.\n",
         full = fork.full(),
@@ -322,6 +345,27 @@ mod tests {
         assert!(!fork_pr(&fork(Ours::Agpl, Build::Flutter)).contains("abiSplits"));
         let section = agents_section(&fork(Ours::Agpl, Build::Flutter), "Dart");
         assert!(section.contains("`flutter analyze` and `flutter test`"));
+    }
+
+    #[test]
+    fn agpl_texts() {
+        let text = |spdx: &str, name: &str| {
+            let mut fork = fork(Ours::Agpl, gradle("."));
+            fork.upstream_spdx = spdx.into();
+            files(&fork)
+                .into_iter()
+                .find(|(path, _)| path == name)
+                .map(|(_, text)| text)
+        };
+        assert_eq!(text("MIT", "LICENSE").unwrap(), licence::AGPL_TEXT);
+        let notice = text("MIT", "NOTICE").unwrap();
+        assert!(notice.contains("under MIT (see LICENSES/MIT.txt)"));
+        assert!(notice.contains("(AGPL-3.0-or-later); LICENSE has its text."));
+        assert_eq!(text("GPL-3.0", "LICENSE"), None);
+        assert_eq!(text("GPL-3.0", AGPL_BESIDE).unwrap(), licence::AGPL_TEXT);
+        assert!(text("GPL-3.0", "NOTICE").unwrap().contains("(see LICENSE)"));
+        assert_eq!(text("AGPL-3.0", "LICENSE"), None);
+        assert_eq!(text("AGPL-3.0", AGPL_BESIDE), None);
     }
 
     #[test]
