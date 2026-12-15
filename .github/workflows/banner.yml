@@ -70,12 +70,13 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: cargo install --locked --git https://github.com/AnkiQuest/Infra --branch master --root . ankiquest-ci ankiquest-banner
 
-      # A caller that consumes Art stages the release its
-      # ankiquest-art.json pins, from the repository the pin names; the
-      # banner's duo master comes from it.
-      - name: Stage the pinned art release
-        if: hashFiles('ankiquest-art.json') != ''
-        run: '"$RUNNER_TEMP/bin/ankiquest-ci" art --out art masters.zip manifest.json'
+      # The banner's companion comes from the release the caller's
+      # ankiquest-art.json pins, or the latest one without a pin.
+      - name: Stage the art release
+        run: |
+          if grep -q '^\[companion\]' docs/graphics/banner.toml; then
+            "$RUNNER_TEMP/bin/ankiquest-ci" art --out art masters.zip manifest.json
+          fi
 
       - name: Draw and compare
         id: check
