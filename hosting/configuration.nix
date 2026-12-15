@@ -78,7 +78,8 @@ in
         inherit domain;
         registration = true;
         ntfy = "https://ntfy.sh";
-        streakMinutes = 10;
+        streakMinutes = 5;
+        reviewWeighting = "diminishing";
       };
       # nginx logs visitor IPs. Keep a week, as the privacy notice says.
       logrotate.settings.nginx = {
