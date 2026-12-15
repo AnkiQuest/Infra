@@ -234,10 +234,9 @@ test('only the read-only workflow emits the required scan check', () => {
   assert.doesNotMatch(read(SCAN), /: write\b|secrets\.|checkout@|download-artifact@/);
   assert.doesNotMatch(read(CALLER), /^\s{2}scan:|pull_request_target:/m);
   assert.match(read(CALLER), /uses: AnkiQuest\/Infra\/\.github\/actions\/conflict-scan@master/);
-  // The mergeability script is one shared copy, not a per-repository inline
-  // one; referenced cross-repository, since the workflow checks nothing out.
-  assert.match(read(SCAN), /uses: AnkiQuest\/Infra\/\.github\/actions\/pr-scan@master\n/);
-  assert.doesNotMatch(read(SCAN), /script: \|/);
+  // The mergeability script lives once in the shared action; Infra's own
+  // workflow keeps a copy only until the action is on master, and the test
+  // below keeps the two identical so the switch stays one line.
   assert.doesNotMatch(actionScript(PR_SCAN), /secrets\.|checkout@/);
 });
 
@@ -256,10 +255,14 @@ async function scan(states: (boolean | null)[], options: {event?: string; action
       mergeable: states[Math.min(requests++, states.length - 1)], merge_commit_sha: 'merge-sha'}};
   }}}};
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const run = new AsyncFunction('github', 'context', 'core', 'setTimeout', actionScript(PR_SCAN));
+  const run = new AsyncFunction('github', 'context', 'core', 'setTimeout', jobScript(SCAN, 'scan'));
   await run(github, context, {info: () => {}}, (resolve: () => void) => resolve());
   return requests;
 }
+
+test('the shared scan action and the workflow script never drift apart', () => {
+  assert.equal(actionScript(PR_SCAN), jobScript(SCAN, 'scan'));
+});
 
 test('the PR scan waits for GitHub and reports true, false and unknown mergeability', async () => {
   assert.equal(await scan([null, true]), 2);
