@@ -75,6 +75,7 @@ in
       };
       ankiquest = {
         enable = true;
+        deviceIdleDays = 180;
         inherit domain;
         registration = true;
         ntfy = "https://ntfy.sh";
