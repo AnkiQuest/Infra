@@ -51,16 +51,8 @@ async function numbersForEvent(github: any, context: any): Promise<number[]> {
       .map((pr: any) => pr.number);
   }
 
-  // Shared workflows are deployed before callers. Preserve direct PR events
-  // for repositories still running the previous caller during that rollout.
-  const pr = context.payload.pull_request;
-  if (!pr) {
-    return [];
-  }
-  const sameRepo = pr.head?.repo?.full_name === `${owner}/${repo}`;
-  if (context.eventName === 'pull_request_target' || (context.eventName === 'pull_request_review' && sameRepo)) {
-    return [pr.number];
-  }
+  // Every caller now reaches this workflow through a completed read-only
+  // scan run or the sweep; no caller sends direct pull request events.
   return [];
 }
 
@@ -68,6 +60,10 @@ async function numbersForEvent(github: any, context: any): Promise<number[]> {
 // area labels.
 export async function reconcilePullLabels({github, core, context}: any): Promise<number[]> {
   const {owner, repo} = context.repo;
+  // On the sweep the caller runs its conflict-labels job next to this one,
+  // which owns "Has Conflicts"; a trusted completion is alone with the pull
+  // request and labels conflicts itself.
+  const sweep = context.eventName === 'schedule' || context.eventName === 'workflow_dispatch';
   const open = [];
   for (const number of new Set(await numbersForEvent(github, context))) {
     if (!Number.isSafeInteger(number) || number <= 0) {
@@ -75,7 +71,7 @@ export async function reconcilePullLabels({github, core, context}: any): Promise
     }
     try {
       const {data: pr} = await withRateLimit<{data: any}>(core, () => github.rest.pulls.get({owner, repo, pull_number: number}));
-      const state = await syncLabels({github, core, owner, repo, pr});
+      const state = await syncLabels({github, core, owner, repo, pr, conflicts: !sweep});
       if (pr.state === 'open' && state !== State.CLOSED) {
         open.push(number);
       }

@@ -481,7 +481,7 @@ test('the sweep leaves conflict labels to the conflict-labels job', async () => 
   // A trusted completion labels conflicts, as it is the only job on the PR.
   const completion = [{action: 'opened', number: 21, mergeable: false, labels: []}];
   assert.deepEqual(await runAll(completion, 'MEMBER', {expectedOpen: [21]}),
-    [{...add, number: 21}, {action: 'add', labels: ['Has Conflicts'], number: 21}]);
+    [add, {action: 'add', labels: ['Has Conflicts']}]);
 });
 
 test('the sweep repairs open pull requests and missed closes', async () => {
