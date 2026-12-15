@@ -53,6 +53,8 @@ function labelerNames(): string[] {
 
 // The conflict scan, an action so the calling job keeps the name "scan".
 const CONFLICT_SCAN = path.join(root, '.github', 'actions', 'conflict-scan', 'action.yml');
+// The read-only PR scan's script, an action so every caller shares one copy.
+const PR_SCAN = path.join(root, '.github', 'actions', 'pr-scan', 'action.yml');
 
 // Label names in the shared workflow scripts: constants and add/remove calls.
 function workflowNames(): string[] {
@@ -73,6 +75,15 @@ function jobScript(file: string, job: string): string {
   assert.ok(start >= 0, `${file} has no job ${job}`);
   const block = text.slice(start).match(/\n( +)script: \|\n((?:\1  .*\n|\s*\n)+)/);
   assert.ok(block, `${file} job ${job} has no script`);
+  const indent = block[1].length + 2;
+  return block[2].split('\n').map(line => line.slice(indent)).join('\n');
+}
+
+// The github-script body of a composite action, dedented.
+function actionScript(file: string): string {
+  const text = fs.readFileSync(file, 'utf8');
+  const block = text.match(/\n( +)script: \|\n((?:\1  .*\n|\s*\n)+)/);
+  assert.ok(block, `${file} has no script`);
   const indent = block[1].length + 2;
   return block[2].split('\n').map(line => line.slice(indent)).join('\n');
 }
@@ -223,6 +234,10 @@ test('only the read-only workflow emits the required scan check', () => {
   assert.doesNotMatch(read(SCAN), /: write\b|secrets\.|checkout@|download-artifact@/);
   assert.doesNotMatch(read(CALLER), /^\s{2}scan:|pull_request_target:/m);
   assert.match(read(CALLER), /uses: AnkiQuest\/Infra\/\.github\/actions\/conflict-scan@master/);
+  // The mergeability script is one shared copy, not a per-repository inline one.
+  assert.match(read(SCAN), /uses: \.\/\.github\/actions\/pr-scan\n/);
+  assert.doesNotMatch(read(SCAN), /script: \|/);
+  assert.doesNotMatch(actionScript(PR_SCAN), /secrets\.|checkout@/);
 });
 
 // Run the actual read-only job without waiting between simulated API replies.
@@ -240,7 +255,7 @@ async function scan(states: (boolean | null)[], options: {event?: string; action
       mergeable: states[Math.min(requests++, states.length - 1)], merge_commit_sha: 'merge-sha'}};
   }}}};
   const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
-  const run = new AsyncFunction('github', 'context', 'core', 'setTimeout', jobScript(SCAN, 'scan'));
+  const run = new AsyncFunction('github', 'context', 'core', 'setTimeout', actionScript(PR_SCAN));
   await run(github, context, {info: () => {}}, (resolve: () => void) => resolve());
   return requests;
 }
@@ -365,10 +380,14 @@ test('draft and closed pull requests never keep Needs Review', async () => {
     [remove]);
 });
 
-test('a trusted completion updates a fork review while a legacy read-only review cannot write', async () => {
+test('a trusted completion updates a fork review while a direct review event selects nothing', async () => {
   const review = {event: 'pull_request_review', action: 'submitted', fork: true, labels: ['Needs Review']};
   assert.deepEqual(await status({...review, reviews: [approved]}), [remove]);
+  // No caller sends direct review events any more; the legacy path that read
+  // them is gone, fork or not.
   assert.deepEqual(await runAll([{...review, reviews: [approved]}], 'MEMBER', {eventName: 'pull_request_review'}), []);
+  const trusted = {action: 'opened', labels: ['Needs Review'], reviews: [approved]};
+  assert.deepEqual(await runAll([trusted], 'MEMBER', {eventName: 'pull_request_review', expectedOpen: []}), []);
   assert.deepEqual(await status({action: 'synchronize', fork: true, labels: ['Needs Review'], reviews: [approved]}), [remove]);
 });
 
@@ -444,6 +463,25 @@ test('reviewState moves between review states as reviews and pushes come in', ()
   // Closing and drafting win over any review.
   assert.equal(state({action: '', state: 'closed', reviews: [approved]}), State.CLOSED);
   assert.equal(state({action: '', draft: true, reviews: [changes]}), State.DRAFT);
+});
+
+test('the sweep leaves conflict labels to the conflict-labels job', async () => {
+  // On schedule and dispatch the caller runs conflict-labels next to the
+  // sweep, so the sweep does not write "Has Conflicts" a second time.
+  for (const event of ['schedule', 'workflow_dispatch']) {
+    const pulls = [
+      {action: '', number: 21, mergeable: false, labels: []},
+      {action: '', number: 22, mergeable: true, labels: ['Has Conflicts']},
+    ];
+    assert.deepEqual(
+      await runAll(pulls, 'MEMBER', {eventName: event, expectedOpen: [21, 22]}),
+      [{...add, number: 21}, {...add, number: 22}],
+    );
+  }
+  // A trusted completion labels conflicts, as it is the only job on the PR.
+  const completion = [{action: 'opened', number: 21, mergeable: false, labels: []}];
+  assert.deepEqual(await runAll(completion, 'MEMBER', {expectedOpen: [21]}),
+    [{...add, number: 21}, {action: 'add', labels: ['Has Conflicts'], number: 21}]);
 });
 
 test('the sweep repairs open pull requests and missed closes', async () => {
