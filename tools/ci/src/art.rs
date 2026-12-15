@@ -1,6 +1,6 @@
 //! Assets of the Art release `ankiquest-art.json` pins, downloaded from the
 //! repository the pin names. A pin from before it named one means
-//! AnkiQuest-Art.
+//! AnkiQuest-Art. A repository without a pin gets the latest release.
 
 use std::path::Path;
 use std::process::Command;
@@ -16,6 +16,10 @@ pub const PIN: &str = "ankiquest-art.json";
 /// The repository of a pin that names none: AnkiQuest-Art published every
 /// release before the pin named its repository.
 const DEFAULT_REPOSITORY: &str = "AnkiQuest/AnkiQuest-Art";
+
+/// The pin file the latest release publishes.
+const LATEST: &str =
+    "https://github.com/AnkiQuest/ankiquest.github.io/releases/latest/download/ankiquest-art.json";
 
 /// The organisation every release repository belongs to.
 const OWNER: &str = "AnkiQuest";
@@ -42,8 +46,11 @@ pub fn stage(
     assets: &[String],
     mut download: impl FnMut(&str) -> Response,
 ) -> Result<(), String> {
-    let text = files::text(pin)?;
-    let pin: Value = serde_json::from_str(&text).map_err(|e| format!("{PIN}: {e}"))?;
+    let text = match pin.exists() {
+        true => files::text(pin)?.into_bytes(),
+        false => fetch(LATEST, &mut download)?,
+    };
+    let pin: Value = serde_json::from_slice(&text).map_err(|e| format!("{PIN}: {e}"))?;
     let tag = tag(&pin)?;
     let repository = repository(&pin)?;
     let mut found = Vec::new();
@@ -221,6 +228,18 @@ mod tests {
         let (result, urls) = run(&root, "a.json", vec![Ok((200, POSES.to_vec()))]);
         result.unwrap();
         assert_eq!(urls, [URL]);
+        assert_eq!(written(&root, "a.json").unwrap(), POSES);
+    }
+
+    #[test]
+    fn without_a_pin_the_latest_release_is_used() {
+        let pinned = repository("art-11", "a.json", POSES);
+        let latest = fs::read(pinned.path().join(PIN)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let responses = vec![Ok((200, latest)), Ok((200, POSES.to_vec()))];
+        let (result, urls) = run(&root, "a.json", responses);
+        result.unwrap();
+        assert_eq!(urls, [LATEST, URL]);
         assert_eq!(written(&root, "a.json").unwrap(), POSES);
     }
 

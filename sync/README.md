@@ -72,7 +72,7 @@ companion art on the latest Art release. Releases come from
 which carries on the `art-<N>` numbering of
 [AnkiQuest-Art](https://github.com/AnkiQuest/AnkiQuest-Art), where Art lived
 before; the job takes the highest tag of either (`ART_REPOS`). The repositories are listed in `sync/art-consumers.json`: AnkiQuest-Server,
-AnkiQuest-Desktop, AnkiQuest-Android and AnkiQuest.github.io.
+AnkiQuest-Desktop and AnkiQuest.github.io.
 
 Each carries the pin file `ankiquest-art.json` at its root: the
 `repository` that published the release (none means AnkiQuest-Art), its
