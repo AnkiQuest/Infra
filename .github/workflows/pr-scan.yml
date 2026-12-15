@@ -19,5 +19,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      # The mergeability script is the shared AnkiQuest/Infra action.
-      - uses: ./.github/actions/pr-scan
+      # The mergeability script is the shared action, from master as the
+      # conflict-scan callers reference it: this workflow checks out no
+      # pull request code, so it has no local action to run.
+      - uses: AnkiQuest/Infra/.github/actions/pr-scan@master

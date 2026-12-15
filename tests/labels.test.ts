@@ -234,8 +234,9 @@ test('only the read-only workflow emits the required scan check', () => {
   assert.doesNotMatch(read(SCAN), /: write\b|secrets\.|checkout@|download-artifact@/);
   assert.doesNotMatch(read(CALLER), /^\s{2}scan:|pull_request_target:/m);
   assert.match(read(CALLER), /uses: AnkiQuest\/Infra\/\.github\/actions\/conflict-scan@master/);
-  // The mergeability script is one shared copy, not a per-repository inline one.
-  assert.match(read(SCAN), /uses: \.\/\.github\/actions\/pr-scan\n/);
+  // The mergeability script is one shared copy, not a per-repository inline
+  // one; referenced cross-repository, since the workflow checks nothing out.
+  assert.match(read(SCAN), /uses: AnkiQuest\/Infra\/\.github\/actions\/pr-scan@master\n/);
   assert.doesNotMatch(read(SCAN), /script: \|/);
   assert.doesNotMatch(actionScript(PR_SCAN), /secrets\.|checkout@/);
 });
