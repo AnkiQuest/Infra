@@ -32,6 +32,35 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check the commit signing hook
+        run: |
+          set -eu
+          hook=agents/hooks/commit-msg
+          test -x "$hook" || { echo "::error file=$hook::Must exist and be executable."; exit 1; }
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          signed() { # message file, expected trailer count
+            ANKIQUEST_ASSISTED_BY="$3" "$hook" "$1"
+            [ "$(grep -c '^Assisted-by: ' "$1")" = "$2" ] || { echo "::error file=$hook::Expected $2 trailers, found $(grep -c '^Assisted-by: ' "$1")"; exit 1; }
+          }
+          # The hook adds its model's trailer exactly once, and a repeated run adds nothing.
+          printf 'fix: a change\n\nA body.\n' > "$tmp/one"
+          signed "$tmp/one" 1 "GLM 5.3 high"
+          signed "$tmp/one" 1 "GLM 5.3 high"
+          grep -q '^Assisted-by: GLM 5.3 high$' "$tmp/one" || { echo "::error file=$hook::The trailer must be the model identifier."; exit 1; }
+          # Several models, comma-separated, each one trailer.
+          printf 'fix: a change\n' > "$tmp/two"
+          signed "$tmp/two" 2 "GLM 5.3 high,GPT-6.2-Sol xhigh"
+          # Without the environment the hook leaves the message alone.
+          printf 'fix: a change\n' > "$tmp/none"
+          (unset ANKIQUEST_ASSISTED_BY; "$hook" "$tmp/none")
+          [ "$(grep -c '^Assisted-by: ' "$tmp/none")" = 0 ] || { echo "::error file=$hook::Without ANKIQUEST_ASSISTED_BY nothing is added."; exit 1; }
+          # A commit by an agent carries no Co-authored-by trailer.
+          printf 'fix: a change\n\nCo-authored-by: someone <someone@users.noreply.github.com>\n' > "$tmp/co"
+          if ANKIQUEST_ASSISTED_BY="GLM 5.3 high" "$hook" "$tmp/co" 2>/dev/null; then
+            echo "::error file=$hook::A Co-authored-by trailer must be refused."; exit 1
+          fi
+
       - name: Check the rules' layout
         run: |
           status=0
