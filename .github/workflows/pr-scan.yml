@@ -12,12 +12,19 @@ permissions: {}
 
 jobs:
   # Branch rules require this exact job name on the PR and the merge group.
+  # Branch rules require this exact job name on the PR and the merge group.
   scan:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
+      # The mergeability script. Still inline here: referencing
+      # AnkiQuest/Infra/.github/actions/pr-scan@master would fail this
+      # repository's own pull requests until the action is on master. The
+      # action is the shared copy for every caller; tests/labels.test.ts
+      # keeps this script identical to it, so the switch is one line once
+      # the action has merged.
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           retries: 5
