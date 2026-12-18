@@ -34,6 +34,13 @@
       url = "git+https://github.com/nix-darwin/nix-darwin?shallow=1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
+    # Nix modules to OpenTofu JSON, for hosting/tofu. Its core only, not
+    # its flake, so consumers of this flake lock no extra inputs.
+    terranix = {
+      url = "git+https://github.com/terranix/terranix?shallow=1";
+      flake = false;
+    };
   };
 
   outputs = inputs @ {
@@ -42,6 +49,7 @@
     nixpkgs-x86_64-darwin,
     rust-overlay,
     nix-darwin,
+    terranix,
     ...
   }: let
     lib = nixpkgs.lib;
@@ -98,6 +106,22 @@
     evalCheck = pkgs: name: drv:
       pkgs.writeText "${name}-eval" (builtins.unsafeDiscardStringContext drv.drvPath);
 
+    # hosting/tofu as config.tf.json, and what its apps and tests share:
+    # the configuration, the provider lock and the import check.
+    tofuConfig = pkgs:
+      (pkgs.formats.json {}).generate "config.tf.json"
+      (import "${terranix}/core" {
+        inherit pkgs;
+        modules = [./hosting/tofu];
+      }).config;
+
+    tofuArgs = pkgs: {
+      inherit pkgs;
+      config = tofuConfig pkgs;
+      lockFile = ./hosting/tofu/.terraform.lock.hcl;
+      importCheck = import ./hosting/tofu/import-check.nix {inherit pkgs;};
+    };
+
     mkNixosConfig = {
       hostName,
       system ? "x86_64-linux",
@@ -148,6 +172,9 @@
         # Every repository's README banner and social preview
         # (tools/banner).
         banner = pkgs.callPackage ./tools/banner/package.nix {};
+
+        # hosting/tofu's OpenTofu configuration.
+        tofu-config = tofuConfig pkgs;
       }
       # The dev images, as image-<shell>: a script that streams the image to
       # stdout (`$(nix build --print-out-paths .#image-android) | docker load`).
@@ -156,6 +183,14 @@
           inherit pkgs lib;
           shells = shellsFor pkgs;
         })));
+
+    # OpenTofu on hosting/tofu: tofu-plan, tofu-apply,
+    # tofu-providers-update and tofu (hosting/README.md).
+    apps = forAllSystems (pkgs:
+      lib.mapAttrs (_: drv: {
+        type = "app";
+        program = lib.getExe drv;
+      }) (import ./hosting/tofu/apps.nix (tofuArgs pkgs)));
 
     # What a machine needs for the AnkiQuest checkouts: flakes, direnv, git,
     # gh and, on NixOS, nix-ld and kept dev shells (ankiquest.dev.shells).
@@ -186,40 +221,47 @@
       };
     };
 
-    checks = forAllSystems (pkgs: {
-      formatting = formatCheck pkgs self;
+    checks = forAllSystems (pkgs:
+      {
+        formatting = formatCheck pkgs self;
 
-      # The banner tool builds and its tests pass.
-      inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) banner;
+        # The banner tool builds and its tests pass.
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) banner;
 
-      # The checked-in Windows configuration is the generated one.
-      windows-configuration = pkgs.runCommand "windows-configuration-check" {} ''
-        diff -u ${./windows/configuration.dsc.yaml} ${self.packages.${pkgs.stdenv.hostPlatform.system}.windows-configuration}
-        touch "$out"
-      '';
+        # The checked-in Windows configuration is the generated one.
+        windows-configuration = pkgs.runCommand "windows-configuration-check" {} ''
+          diff -u ${./windows/configuration.dsc.yaml} ${self.packages.${pkgs.stdenv.hostPlatform.system}.windows-configuration}
+          touch "$out"
+        '';
 
-      # flake.nix's nixConfig names the same cache as cache.nix.
-      cache-config = let
-        cache = import ./cache.nix;
-        inherit ((import ./flake.nix).nixConfig) extra-substituters extra-trusted-public-keys;
-      in
-        assert extra-substituters == [cache.substituter];
-        assert extra-trusted-public-keys == [cache.publicKey];
-          pkgs.writeText "cache-config" cache.substituter;
+        # flake.nix's nixConfig names the same cache as cache.nix.
+        cache-config = let
+          cache = import ./cache.nix;
+          inherit ((import ./flake.nix).nixConfig) extra-substituters extra-trusted-public-keys;
+        in
+          assert extra-substituters == [cache.substituter];
+          assert extra-trusted-public-keys == [cache.publicKey];
+            pkgs.writeText "cache-config" cache.substituter;
 
-      # The WSL systems' image builders and a nix-darwin system with the
-      # module, evaluated without building them.
-      ankiquest-wsl = evalCheck pkgs "ankiquest-wsl" self.nixosConfigurations.ankiquest-wsl.config.system.build.tarballBuilder;
-      ankiquest-wsl-release = evalCheck pkgs "ankiquest-wsl-release" self.nixosConfigurations.ankiquest-wsl-release.config.system.build.tarballBuilder;
-      darwin-module =
-        evalCheck pkgs "darwin-module"
-        (nix-darwin.lib.darwinSystem {
-          system = "aarch64-darwin";
-          modules = [
-            self.darwinModules.ankiquest-dev
-            {system.stateVersion = 6;}
-          ];
-        }).system;
-    });
+        # The WSL systems' image builders and a nix-darwin system with the
+        # module, evaluated without building them.
+        ankiquest-wsl = evalCheck pkgs "ankiquest-wsl" self.nixosConfigurations.ankiquest-wsl.config.system.build.tarballBuilder;
+        ankiquest-wsl-release = evalCheck pkgs "ankiquest-wsl-release" self.nixosConfigurations.ankiquest-wsl-release.config.system.build.tarballBuilder;
+        darwin-module =
+          evalCheck pkgs "darwin-module"
+          (nix-darwin.lib.darwinSystem {
+            system = "aarch64-darwin";
+            modules = [
+              self.darwinModules.ankiquest-dev
+              {system.stateVersion = 6;}
+            ];
+          }).system;
+
+        # hosting/tofu builds.
+        inherit (self.packages.${pkgs.stdenv.hostPlatform.system}) tofu-config;
+      }
+      # The import check and tofu-apply's confirmation, with a stub tofu:
+      # no credentials, providers or network. They need util-linux.
+      // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (import ./hosting/tofu/tests.nix (tofuArgs pkgs)));
   };
 }
