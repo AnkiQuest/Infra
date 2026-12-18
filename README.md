@@ -486,10 +486,18 @@ one path or glob per line, `keystore`, `password`, `key-alias`,
 writes no `.idsig` files. `android-release.yml` and AnkiQuest-Android's
 `ankiquest_apk.yml` use it.
 
+Apt installs start with the action `.github/actions/ubuntu-archive`: it
+probes the official Ubuntu mirrors and points apt at the reachable ones,
+checking both suites and the destination of redirects, and fails when none
+answers, so apt doesn't retry an unreachable archive for minutes. It runs
+before the first `apt-get install`, needs sudo and no checkout.
+AnkiQuest-Server's and AnkiQuest-Desktop's CI use it.
+
 `tests/labels.test.ts` tests the label set and the scripts,
 `tests/code-changed.test.ts` the action's glob rules,
-`tests/nightly-release.test.ts` the nightly release against a fake `gh` and
-`tests/sign-apks.test.ts` the signing against a fake `apksigner`:
+`tests/nightly-release.test.ts` the nightly release against a fake `gh`,
+`tests/sign-apks.test.ts` the signing against a fake `apksigner` and
+`tests/ubuntu-archive.test.ts` the mirror probe against a local server:
 `nix develop .#gallery -c node --experimental-strip-types --test tests/*.test.ts`.
 
 ## README banner and social preview
