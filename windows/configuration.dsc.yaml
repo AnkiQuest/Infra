@@ -31,10 +31,10 @@ properties:
     - resource: Microsoft.WinGet.DSC/WinGetPackage
       id: uv
       directives:
-        description: Install astral-sh.uv 0.13.10
+        description: Install astral-sh.uv 0.13.13
       settings:
         id: astral-sh.uv
-        version: "0.13.10"
+        version: "0.13.13"
         source: winget
     - resource: Microsoft.WinGet.DSC/WinGetPackage
       id: jdk
