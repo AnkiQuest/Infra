@@ -26,11 +26,16 @@ the rest no longer contain them.
 
 - `aws.nix`: the EC2 instance, its root volume, Elastic IP, security
   group and key pair. The host has no IAM role and no Route 53 zone.
+  `webIngress` picks who reaches HTTP and HTTPS: anywhere, or only
+  Cloudflare's proxy.
 - `cloudflare.nix`: the zones ankiquest.org and ankiquest.com, their DNS
   records, the redirects to https://ankiquest.org, the firewall rule and
   Email Routing.
 - `backend.nix`: providers, the state backend and state encryption.
 - `private.nix`: the values that stay out of this repository.
+- `../cloudflare-ips.nix`: Cloudflare's published address ranges, pinned
+  with their source and date. nginx trusts `CF-Connecting-IP` from them;
+  the security group can limit HTTP and HTTPS to them.
 - `imports.nix`: an import block for every managed resource, so OpenTofu
   takes the live resource over instead of creating it.
 
@@ -60,7 +65,9 @@ The private values file is the JSON form of the variables in
 `private.nix`: the region, the NixOS AMI owner, the live ID of every
 managed resource (`import_ids`, keyed by address), the live IDs of the
 ruleset rules (`rule_refs`), the mail destinations and the verification
-TXT value. float3/nixos (private) keeps it. `tofu-plan` and `tofu-apply`
+TXT value. It may also set `ssh_ipv4_cidrs` and `ssh_ipv6_cidrs`, the
+ranges SSH is open to (default: anywhere); keep every admin and the
+deploying machine in them. float3/nixos (private) keeps it. `tofu-plan` and `tofu-apply`
 refuse to run while a managed resource has no non-empty ID there, or an
 ID names a resource the configuration doesn't manage: applying then could
 create a second instance, Elastic IP or DNS record next to the live one.

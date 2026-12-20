@@ -6,6 +6,8 @@ let
   # API calls are answered here. Browsers go to `domain`, where the server's
   # Origin check expects them. nginx gets its certificate itself.
   oldDomain = "ankiquest.rationality-munich.com";
+
+  cloudflareIps = import ./cloudflare-ips.nix;
 in
   {
     config,
@@ -94,9 +96,18 @@ in
         # Ten requests a second per address, with room for a page and all its
         # profile pictures at once; past that nginx answers 429 before
         # AnkiQuest sees the request.
+        #
+        # Requests to `domain` arrive from Cloudflare's proxy, which names
+        # the visitor in CF-Connecting-IP. Trust that header from
+        # Cloudflare's ranges only, so the limit and the logs see the
+        # visitor rather than a Cloudflare address; direct requests to
+        # `oldDomain` keep their own address.
         appendHttpConfig = ''
           limit_req_zone $binary_remote_addr zone=ankiquest:10m rate=10r/s;
           limit_req_status 429;
+
+          ${lib.concatMapStrings (range: "set_real_ip_from ${range};\n") (cloudflareIps.ipv4 ++ cloudflareIps.ipv6)}
+          real_ip_header CF-Connecting-IP;
         '';
         virtualHosts = {
           ${domain}.locations."/".extraConfig = "limit_req zone=ankiquest burst=100 nodelay;";

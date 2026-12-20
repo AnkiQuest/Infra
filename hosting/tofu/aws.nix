@@ -7,7 +7,42 @@ let
   name = "ankiquest";
   tags.Name = name;
 
-  ports = [22 80 443];
+  sshPort = 22;
+  webPorts = [80 443];
+
+  # Who may reach HTTP and HTTPS:
+  # - anywhere: every address. Needed while the old address
+  #   ankiquest.rationality-munich.com, whose DNS is not behind
+  #   Cloudflare, still serves released apps and renews its certificate
+  #   over HTTP.
+  # - cloudflare: only Cloudflare's proxy (../cloudflare-ips.nix), so
+  #   nothing reaches the machine around Cloudflare.
+  webIngress = "anywhere";
+
+  cloudflareIps = import ../cloudflare-ips.nix;
+  webSources =
+    {
+      anywhere = {
+        ipv4 = ["0.0.0.0/0"];
+        ipv6 = ["::/0"];
+      };
+      cloudflare = cloudflareIps;
+    }.${
+      webIngress
+    };
+
+  # One inbound TCP rule.
+  rule = port: ipv4: ipv6: {
+    from_port = port;
+    to_port = port;
+    protocol = "tcp";
+    cidr_blocks = ipv4;
+    ipv6_cidr_blocks = ipv6;
+    description = "";
+    prefix_list_ids = [];
+    security_groups = [];
+    self = false;
+  };
 in {
   data = {
     aws_vpc.default.default = true;
@@ -30,10 +65,33 @@ in {
     };
   };
 
-  variable.deploy_public_key = {
-    type = "string";
-    default = "";
-    description = "SSH public key EC2 installs on a fresh launch. Only creation reads it; NixOS sets the authorized keys after that.";
+  variable = {
+    deploy_public_key = {
+      type = "string";
+      default = "";
+      description = "SSH public key EC2 installs on a fresh launch. Only creation reads it; NixOS sets the authorized keys after that.";
+    };
+
+    # Where SSH may come from. The defaults are today's: anywhere. Narrow
+    # them in the private values file, since they name private addresses.
+    # They must keep every deploying machine and every admin, or the next
+    # deploy fails and only the EC2 console is left.
+    ssh_ipv4_cidrs = {
+      type = "list(string)";
+      default = ["0.0.0.0/0"];
+      description = "IPv4 ranges allowed to reach SSH.";
+      validation = [
+        {
+          condition = "\${length(var.ssh_ipv4_cidrs) + length(var.ssh_ipv6_cidrs) > 0}";
+          error_message = "SSH needs at least one allowed range, or nobody can deploy.";
+        }
+      ];
+    };
+    ssh_ipv6_cidrs = {
+      type = "list(string)";
+      default = ["::/0"];
+      description = "IPv6 ranges allowed to reach SSH.";
+    };
   };
 
   resource = {
@@ -50,18 +108,8 @@ in {
       vpc_id = "\${data.aws_vpc.default.id}";
 
       ingress =
-        map (port: {
-          from_port = port;
-          to_port = port;
-          protocol = "tcp";
-          cidr_blocks = ["0.0.0.0/0"];
-          ipv6_cidr_blocks = ["::/0"];
-          description = "";
-          prefix_list_ids = [];
-          security_groups = [];
-          self = false;
-        })
-        ports;
+        [(rule sshPort "\${var.ssh_ipv4_cidrs}" "\${var.ssh_ipv6_cidrs}")]
+        ++ map (port: rule port webSources.ipv4 webSources.ipv6) webPorts;
 
       # The VPC's default rule; a security group declared here without it
       # would lose it.
