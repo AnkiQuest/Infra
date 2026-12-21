@@ -486,10 +486,8 @@ mod tests {
 
     impl Fixture {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "source-watch-branch-{}-{name}",
-                std::process::id()
-            ));
+            let root = std::env::temp_dir()
+                .join(format!("source-watch-branch-{}-{name}", std::process::id()));
             let remote = root.join("remote.git");
             let work = root.join("work");
             for dir in [&remote, &work] {
