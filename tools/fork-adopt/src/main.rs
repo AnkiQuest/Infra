@@ -407,7 +407,7 @@ fn adopt(args: &Args) -> Result<(), String> {
         fork.build
     );
     println!(
-        "hill: give COMPANION_RELEASE_KEYSTORE, COMPANION_RELEASE_KEY_PASSWORD and FORK_SYNC_TOKEN access to {full}"
+        "hill: give {full} the secrets COMPANION_RELEASE_KEYSTORE and COMPANION_RELEASE_KEY_PASSWORD, and add it to the repositories FORK_SYNC_TOKEN can write to"
     );
     println!(
         "hill: enable Dependabot version updates, off on every new fork: https://github.com/{full}/settings/security_analysis"

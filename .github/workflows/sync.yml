@@ -45,7 +45,8 @@
 # GITHUB_TOKEN can't be used: it cannot write to other
 # repositories, cannot push upstream commits that change workflows, and pull requests
 # it opens start no CI. The mirror job pushes with the same Contents and
-# Workflows write on each mirror's target (a fork).
+# Workflows write on each mirror's target (a fork). It is a secret of the
+# `fork-sync` environment, which only jobs on master can use.
 name: Sync forks with upstream
 
 on:
@@ -87,6 +88,7 @@ jobs:
     needs: forks
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    environment: fork-sync # FORK_SYNC_TOKEN, only for master
     strategy:
       fail-fast: false
       matrix:
@@ -219,6 +221,7 @@ jobs:
     runs-on: ubuntu-latest
     # A pin bump clones the target and installs its Rust toolchain
     timeout-minutes: 30
+    environment: fork-sync # FORK_SYNC_TOKEN, only for master
     permissions:
       contents: read
       pull-requests: read # check the approval on a workflow review record
@@ -254,6 +257,7 @@ jobs:
     runs-on: ubuntu-latest
     # A first run fetches the source's whole history
     timeout-minutes: 30
+    environment: fork-sync # FORK_SYNC_TOKEN, only for master
     env:
       GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
     steps:

@@ -247,8 +247,11 @@ missing mirror is created. The logic is `source-watch mirror` in
 
 ## Token
 
-Needs the secret `FORK_SYNC_TOKEN`: a fine-grained token for the AnkiQuest
-organisation with Contents, Workflows, Pull requests and Issues read and write
+Needs the secret `FORK_SYNC_TOKEN` in the `fork-sync` environment of this
+repository and of AnkiQuest.github.io (its `art-release` job). The environment
+admits only `master`, so a branch can't use the token. Never make it an
+organisation or repository secret: every branch could then read it. It is a
+fine-grained token for the AnkiQuest organisation with Contents, Workflows, Pull requests and Issues read and write
 on the eight forks (the `sync` job pushes upstream and watched sources' commits,
 which may change workflows, to `sync/...` branches; the `watch` job pushes pin
 branches and opens their pull requests in the `pin` entries' targets), Contents and Pull requests read
