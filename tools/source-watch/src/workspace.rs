@@ -470,3 +470,151 @@ impl Workspace for Checkout {
         self.git(&["push", "-q", "origin", &refspec])
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FALLBACK: &str = "agents-sync";
+
+    /// The real Workspace, with a bare local remote. No GitHub writes.
+    struct Fixture {
+        root: PathBuf,
+        remote: PathBuf,
+        checkout: Checkout,
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "source-watch-branch-{}-{name}",
+                std::process::id()
+            ));
+            let remote = root.join("remote.git");
+            let work = root.join("work");
+            for dir in [&remote, &work] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            Git::new(&remote, Role::Target)
+                .bytes(&["init", "-q", "--bare", "-b", "master"], None)
+                .unwrap();
+            let git = Git::new(&work, Role::Target);
+            git.bytes(&["init", "-q", "-b", "master"], None).unwrap();
+            git.bytes(&["remote", "add", "origin", remote.to_str().unwrap()], None)
+                .unwrap();
+
+            let checkout = Checkout::new(work);
+            checkout.write("AGENTS.md", "old rules\n").unwrap();
+            checkout.push("master", "base", Push::Update).unwrap();
+            Self {
+                root,
+                remote,
+                checkout,
+            }
+        }
+
+        fn git(&self, args: &[&str]) {
+            self.checkout.git(args).unwrap();
+        }
+
+        fn head(&self, branch: &str) -> String {
+            Git::new(&self.remote, Role::Target)
+                .value(&["rev-parse", &format!("refs/heads/{branch}")])
+                .unwrap()
+        }
+
+        /// A fallback branch with a real published update.
+        fn publish(&self) {
+            self.git(&["checkout", "-q", "-b", FALLBACK]);
+            self.checkout.write("AGENTS.md", "old proposal\n").unwrap();
+            self.checkout
+                .push(FALLBACK, "proposal", Push::Update)
+                .unwrap();
+            self.git(&["checkout", "-q", "master"]);
+        }
+
+        fn accept(&self) {
+            self.git(&["merge", "-q", "--ff-only", FALLBACK]);
+            self.checkout
+                .push("master", "accepted", Push::Update)
+                .unwrap();
+        }
+
+        fn replace(&self) -> Result<(), String> {
+            self.checkout.write("AGENTS.md", "new rules\n").unwrap();
+            self.checkout.push(FALLBACK, "new proposal", Push::Replace)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    fn replace_preserves_unmerged_work() {
+        let f = Fixture::new("unmerged");
+        f.publish();
+        let original = f.head(FALLBACK);
+
+        let result = f.replace();
+        assert_eq!(
+            f.head(FALLBACK),
+            original,
+            "no open pull request does not justify deleting unmerged commits"
+        );
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn replace_preserves_a_newer_ref() {
+        let f = Fixture::new("newer-ref");
+        f.publish();
+        f.accept();
+        let observed = f.head(FALLBACK);
+
+        // A new update arrives after the earlier merged ref was observed.
+        f.git(&["checkout", "-q", FALLBACK]);
+        f.checkout.write("review.txt", "unmerged work\n").unwrap();
+        f.checkout
+            .push(FALLBACK, "reviewer's changes", Push::Update)
+            .unwrap();
+        let newer = f.head(FALLBACK);
+        assert_ne!(observed, newer);
+        f.git(&["checkout", "-q", "master"]);
+
+        let result = f.replace();
+        assert_eq!(f.head(FALLBACK), newer);
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn replace_advances_an_already_merged_ref() {
+        let f = Fixture::new("merged");
+        f.publish();
+        f.accept();
+        let accepted = f.head(FALLBACK);
+
+        f.replace().unwrap();
+        assert_ne!(f.head(FALLBACK), accepted);
+        assert_eq!(
+            f.head(FALLBACK),
+            Git::new(&f.checkout.dir, Role::Target)
+                .value(&["rev-parse", "HEAD"])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn replace_creates_a_missing_ref() {
+        let f = Fixture::new("missing");
+        f.replace().unwrap();
+        assert_eq!(
+            f.head(FALLBACK),
+            Git::new(&f.checkout.dir, Role::Target)
+                .value(&["rev-parse", "HEAD"])
+                .unwrap()
+        );
+    }
+}
