@@ -12,11 +12,10 @@ set -euo pipefail
 GROUP=org.ankiquest
 # The repository path of the group: org/ankiquest
 GROUP_PATH=${GROUP//.//}
-# New artefact names first; the names carried before the rename fall back,
-# so versions published before it keep working.
-ANDROID="ankiquest-backend-android anki-backend-android"
-CORE="ankiquest-backend-core anki-backend-core"
-TESTING="ankiquest-android-backend-testing anki-android-backend-testing"
+# Android's version catalog uses only these three coordinates.
+ANDROID="ankiquest-backend-android"
+CORE="ankiquest-backend-core"
+TESTING="ankiquest-android-backend-testing"
 # How long `wait` polls; the check runs it with 0
 WAIT_MINUTES=${WAIT_MINUTES:-20}
 
@@ -25,8 +24,11 @@ maven_request() { # <repository path> [curl options]
   shift
   local base response
   for base in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
-    if response=$(curl -fs --connect-timeout 5 --max-time 15 "$@" "$base/$path"); then
-      printf '%s\n' "$response"
+    # curl -f still accepts redirects. Require exactly HTTP 200 before
+    # treating the requested metadata or POM as available.
+    if response=$(curl -fs --connect-timeout 5 --max-time 15 --write-out '\n%{http_code}' "$@" "$base/$path") &&
+      [ "${response##*$'\n'}" = 200 ]; then
+      printf '%s\n' "${response%$'\n'*}"
       return 0
     fi
   done
@@ -35,19 +37,13 @@ maven_request() { # <repository path> [curl options]
 
 versions() { # <coordinate> -> prints every version its metadata lists
   maven_request "$GROUP_PATH/$1/maven-metadata.xml" \
-    | sed -n 's:.*<version>\(.*\)</version>.*:\1:p' || true
+    | sed -n 's:.*<version>\(.*\)</version>.*:\1:p'
 }
 
 served() { # <version> -> succeeds when all three artefacts' poms are served
-  for fam in "$ANDROID" "$CORE" "$TESTING"; do
-    ok=0
-    for coord in $fam; do
-      if maven_request "$GROUP_PATH/$coord/$1/$coord-$1.pom" --head > /dev/null; then
-        ok=1
-        break
-      fi
-    done
-    [ "$ok" = 1 ] || return 1
+  local coord
+  for coord in "$ANDROID" "$CORE" "$TESTING"; do
+    maven_request "$GROUP_PATH/$coord/$1/$coord-$1.pom" --head > /dev/null || return 1
   done
 }
 
@@ -55,14 +51,19 @@ case "${1:-}" in
   latest)
     # Newest first; a version missing an artefact (a cancelled publish
     # run) is skipped
-    for coord in $ANDROID; do
-      versions "$coord"
-    done | sort -uVr | while read -r version; do
+    if ! available=$(versions "$ANDROID" | sort -uVr); then
+      echo "::error::Could not list backend versions from Maven Central" >&2
+      exit 1
+    fi
+    while IFS= read -r version; do
+      [ -n "$version" ] || continue
       if served "$version"; then
         echo "$version"
-        break
+        exit 0
       fi
-    done
+    done <<< "$available"
+    echo "::error::No complete backend version is served by Maven Central" >&2
+    exit 1
     ;;
   wait)
     version=$2
