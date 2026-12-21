@@ -75,8 +75,10 @@ export function reviewState(pr: any, reviews: any[]) {
 }
 
 // Sets the labels of one pull request to match its state, once. Returns
-// the state and whether the labels were already right.
-async function applyOnce({github, core, owner, repo, pr}: any) {
+// the state and whether the labels were already right. `conflicts` is false
+// on the sweep, whose conflict-labels job owns "Has Conflicts" there; the
+// close cleanup keeps clearing it either way.
+async function applyOnce({github, core, owner, repo, pr, conflicts}: any) {
   const target = {github, core, owner, repo, issue_number: pr.number, labels: pr.labels};
   const reviews = await github.paginate(github.rest.pulls.listReviews, {owner, repo, pull_number: pr.number, per_page: 100});
   const state = reviewState(pr, reviews);
@@ -95,10 +97,12 @@ async function applyOnce({github, core, owner, repo, pr}: any) {
     }
 
     // `mergeable` is null while GitHub computes it; the next run sets it.
-    if (pr.mergeable === true) {
-      outcomes.push(await removeLabel({...target, name: CONFLICTS}));
-    } else if (pr.mergeable === false) {
-      outcomes.push(await addLabel({...target, name: CONFLICTS}));
+    if (conflicts) {
+      if (pr.mergeable === true) {
+        outcomes.push(await removeLabel({...target, name: CONFLICTS}));
+      } else if (pr.mergeable === false) {
+        outcomes.push(await addLabel({...target, name: CONFLICTS}));
+      }
     }
   }
   return {state, settled: outcomes.every((outcome) => outcome === Outcome.UNCHANGED)};
@@ -117,9 +121,9 @@ export const MAX_PASSES = 3;
 //
 // A read that GitHub keeps failing after the retries is reported, not
 // thrown, so the job leaves no failed check; the result is then null.
-export async function syncLabels({github, core, owner, repo, pr}: any) {
+export async function syncLabels({github, core, owner, repo, pr, conflicts = true}: any) {
   try {
-    return await settle({github, core, owner, repo, pr});
+    return await settle({github, core, owner, repo, pr, conflicts});
   } catch (error: any) {
     if (!transient(error)) {
       throw error;
@@ -129,10 +133,10 @@ export async function syncLabels({github, core, owner, repo, pr}: any) {
   }
 }
 
-async function settle({github, core, owner, repo, pr}: any) {
+async function settle({github, core, owner, repo, pr, conflicts}: any) {
   let current = pr;
   for (let pass = 1; ; pass++) {
-    const {state, settled} = await applyOnce({github, core, owner, repo, pr: current});
+    const {state, settled} = await applyOnce({github, core, owner, repo, pr: current, conflicts});
     if (settled) {
       return state;
     }

@@ -1,0 +1,17 @@
+name: Ubuntu archive
+description: >-
+  Probes the official Ubuntu mirrors and points apt at the reachable ones,
+  so apt doesn't spend minutes retrying an archive that is down.
+
+# Run it before a step installs apt packages: the packages still come
+# from the image's Ubuntu signing key and normal apt verification. It
+# needs sudo, like the install itself, and no checkout: probe.sh comes
+# with the action. Arguments name mirrors to probe instead of the
+# built-in list; without any it probes the official ones.
+#
+#   - uses: AnkiQuest/Infra/.github/actions/ubuntu-archive@master
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/probe.sh"'
