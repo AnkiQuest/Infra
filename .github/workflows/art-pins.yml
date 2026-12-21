@@ -53,8 +53,11 @@ concurrency:
   group: art
   cancel-in-progress: false
 
+# Manual dispatches from a branch are a no-op; this is a guard against
+# accidental runs, not a credential boundary for modified workflow code.
 jobs:
   art:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

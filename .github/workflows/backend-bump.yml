@@ -43,8 +43,11 @@ concurrency:
   group: backend-bump
   cancel-in-progress: false
 
+# Manual dispatches from a branch are a no-op; this is a guard against
+# accidental runs, not a credential boundary for modified workflow code.
 jobs:
   backend-bump:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

@@ -66,10 +66,13 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
 
+# Manual dispatches from a branch are a no-op; this is a guard against
+# accidental runs, not a credential boundary for modified workflow code.
 jobs:
   # The matrix: forks.json (shared with agents.yml) and the merged sources
   # of watched.json
   forks:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -84,6 +87,7 @@ jobs:
           echo "list=$(tools/source-watch/target/release/source-watch matrix sync/forks.json sync/watched.json)" >> "$GITHUB_OUTPUT"
 
   sync:
+    if: github.ref == 'refs/heads/master'
     needs: forks
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -216,6 +220,7 @@ jobs:
           echo "$FORK: opened $url" >> "$GITHUB_STEP_SUMMARY"
 
   watch:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     # A pin bump clones the target and installs its Rust toolchain
     timeout-minutes: 30
@@ -251,6 +256,7 @@ jobs:
           source-watch report sync/watched.json "$GITHUB_REPOSITORY" "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP/watch"
 
   mirror:
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     # A first run fetches the source's whole history
     timeout-minutes: 30
