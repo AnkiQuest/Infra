@@ -60,14 +60,18 @@ impl Scratch {
     }
 
     fn adopt(&self) -> Output {
+        self.run(&[])
+    }
+
+    fn run(&self, flags: &[&str]) -> Output {
         let paths = std::env::join_paths(
             std::iter::once(self.root.join("bin"))
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
         )
         .unwrap();
 
-        // Even cloning the expected URL is local-only. Remote writes are
-        // disabled by dry-run and the GitHub stub accepts only reads.
+        // Only local Git transport is available. The stub accepts only reads
+        // and stops the application test at the first attempted API write.
         env(&mut Command::new(env!("CARGO_BIN_EXE_fork-adopt")))
             .current_dir(&self.root)
             .env("PATH", paths)
@@ -79,6 +83,7 @@ impl Scratch {
             .env("GIT_CONFIG_VALUE_0", URL)
             .args(["fork", UPSTREAM, "--app", "Cards", "--work"])
             .arg(&self.root)
+            .args(flags)
             .output()
             .unwrap()
     }
@@ -245,4 +250,39 @@ fn clean_fresh_clone_is_prepared() {
          .github/workflows/ankiquest-zizmor.yml\n.github/workflows/nightly.yml\n\
          .github/zizmor.yml\nLICENSE\nLICENSES/MIT.txt\nNOTICE\nflake.lock\nflake.nix\n"
     );
+}
+
+#[test]
+fn fresh_clone_refuses_link_before_remote_writes() {
+    let s = Scratch::new("fresh-link");
+    let sentinel = s.root.join("sentinel");
+    fs::write(&sentinel, "outside\n").unwrap();
+    symlink(&sentinel, s.source.join("flake.nix")).unwrap();
+    git(&s.source, &["add", "flake.nix"]);
+    git(&s.source, &["commit", "-q", "-m", "upstream: link flake"]);
+    let out = s.adopt();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("refusing symlink"));
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("would run:"));
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "outside\n");
+}
+
+#[test]
+fn apply_checks_the_prepared_commit_before_the_first_write() {
+    let s = Scratch::new("apply");
+    assert!(s.adopt().status.success());
+    let before = s.snapshot();
+    let out = s.run(&["--apply"]);
+    // The local stub refuses this first write. Nothing may rebuild the branch.
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("gh api -X PATCH"));
+    assert_eq!(s.snapshot(), before);
+
+    fs::write(s.clone.join("prior.txt"), "keep\n").unwrap();
+    git(&s.clone, &["add", "prior.txt"]);
+    git(&s.clone, &["commit", "-q", "-m", "unreviewed"]);
+    let changed = s.snapshot();
+    let out = s.run(&["--apply"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("prepared checkout"));
+    s.assert_refused(&changed, &out);
 }
