@@ -1521,7 +1521,7 @@ esac
     // Both sides move before the retry. Reproduce the original proposal.
     let later = commit(&f.donor, "later, unreviewed source");
     put(&f.root, "source-tip", later);
-    commit(&f.target, "later target commit");
+    let latest_target = commit(&f.target, "later target commit");
     success(git(
         &f.target,
         &["push", "-q", remote.to_str().unwrap(), "HEAD:master"],
@@ -1535,13 +1535,34 @@ esac
             .unwrap()
             .contains("draft https://github.com/owner/target/pull/17")
     );
-    put(&f.root, "open", serde_json::json!({"state":"open","head":{"sha":pushed},"html_url":"https://github.com/owner/target/pull/17"}).to_string());
+    put(
+        &f.root,
+        "open",
+        serde_json::json!({
+            "state": "open",
+            "merged_at": null,
+            "base": {"ref": "master"},
+            "head": {
+                "sha": pushed,
+                "ref": branch.strip_prefix("refs/heads/").unwrap(),
+                "repo": {"full_name": "owner/target"},
+            },
+            "html_url": "https://github.com/owner/target/pull/17",
+        })
+        .to_string(),
+    );
     let rewritten = run();
     assert!(!rewritten.status.success());
     assert!(
         String::from_utf8_lossy(&rewritten.stdout)
-            .contains("source no longer descends from the pending draft")
+            .contains("source no longer descends from the pending draft"),
+        "{}",
+        String::from_utf8_lossy(&rewritten.stdout)
     );
+    assert_eq!(success(git(&remote, &["rev-parse", &branch])), pushed);
+    assert_eq!(success(git(&remote, &["rev-parse", "master"])), latest_target);
+    assert!(!git(&remote, &["cat-file", "-e", &tip]).status.success());
+    assert!(!git(&remote, &["cat-file", "-e", &blocked]).status.success());
 }
 
 #[test]
