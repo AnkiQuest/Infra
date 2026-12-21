@@ -68,7 +68,7 @@ impl Scratch {
 
         // Even cloning the expected URL is local-only. Remote writes are
         // disabled by dry-run and the GitHub stub accepts only reads.
-        env(Command::new(env!("CARGO_BIN_EXE_fork-adopt")))
+        env(&mut Command::new(env!("CARGO_BIN_EXE_fork-adopt")))
             .current_dir(&self.root)
             .env("PATH", paths)
             .env("GIT_CONFIG_COUNT", "1")
