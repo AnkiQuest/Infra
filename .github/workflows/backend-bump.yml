@@ -68,12 +68,11 @@ jobs:
           REQUESTED: ${{ inputs.version }}
           DISPATCHED: ${{ github.event.client_payload.version }}
         run: |
-          for candidate in "$DISPATCHED" "$REQUESTED" $(tools/backend-bump.sh latest); do
-            if [ -n "$candidate" ]; then
-              echo "version=$candidate" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+          version="${DISPATCHED:-$REQUESTED}"
+          if [ -z "$version" ]; then
+            version=$(tools/backend-bump.sh latest)
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Wait for Maven Central
         if: steps.find.outputs.version != ''
