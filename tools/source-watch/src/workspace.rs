@@ -32,7 +32,9 @@ impl Push {
         };
         let url = prior.url;
         if prior.base != base {
-            return Err(format!("{url} targets a different branch, leaving it alone"));
+            return Err(format!(
+                "{url} targets a different branch, leaving it alone"
+            ));
         }
         match prior.state {
             DraftState::Closed => Err(format!("{url} was closed without merging, reopen it")),
@@ -372,7 +374,11 @@ impl Checkout {
         }
 
         // Sparse clones may have only the latest base commit.
-        if !git.output(&["cat-file", "-e", &tip], None)?.status.success() {
+        if !git
+            .output(&["cat-file", "-e", &tip], None)?
+            .status
+            .success()
+        {
             self.git(&["fetch", "--no-tags", "--depth=1", "origin", &tip])?;
         }
         Ok(Some(tip))
