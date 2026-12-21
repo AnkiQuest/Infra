@@ -296,6 +296,119 @@ fn conflict_is_committed_with_markers() {
     assert!(body.starts_with("Merges 2 new commits"), "{body}");
 }
 
+fn assert_conflict_body(s: &Scratch, path: &str) {
+    let body = s.body();
+    assert!(body.contains("## Conflicts"), "{body}");
+    assert!(body.contains(path), "{body}");
+}
+
+#[test]
+fn binary_conflict_stays_unresolved() {
+    let s = Scratch::new("binary-conflict");
+    s.upstream("master", |s| {
+        fs::write(s.fork().join("image.bin"), [0, 1, 2]).unwrap();
+        s.commit("upstream: add binary");
+    });
+    s.git(&["merge", "-q", "--no-edit", "upstream"]);
+    fs::write(s.fork().join("image.bin"), [0, 3, 4]).unwrap();
+    s.commit("feat: change binary");
+    s.upstream("master", |s| {
+        fs::write(s.fork().join("image.bin"), [0, 5, 6]).unwrap();
+        s.commit("upstream: change binary");
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    let message = s.git(&["log", "-1", "--format=%b"]);
+    assert!(
+        message.contains("Conflicts, committed unresolved:\n- image.bin"),
+        "{message}"
+    );
+    assert_conflict_body(&s, "image.bin");
+
+    // An unrelated upstream update doesn't resolve the binary.
+    s.upstream(BRANCH, |s| {
+        s.write("later.txt", "later\n");
+        s.commit("upstream: later");
+    });
+    assert_eq!(s.sync(), "merged\n");
+    assert_conflict_body(&s, "image.bin");
+
+    fs::write(s.fork().join("image.bin"), [0, 7, 8]).unwrap();
+    s.commit("fix: resolve image.bin");
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
+#[test]
+fn modify_delete_conflict_stays_unresolved() {
+    let s = Scratch::new("modify-delete");
+    s.write("app.txt", "one\nours\nthree\n");
+    s.commit("feat: change app");
+    s.upstream("master", |s| {
+        fs::remove_file(s.fork().join("app.txt")).unwrap();
+        s.commit("upstream: remove app");
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    let message = s.git(&["log", "-1", "--format=%b"]);
+    assert!(
+        message.contains("Conflicts, committed unresolved:\n- app.txt"),
+        "{message}"
+    );
+    assert_conflict_body(&s, "app.txt");
+
+    fs::remove_file(s.fork().join("app.txt")).unwrap();
+    s.commit("fix: resolve app.txt");
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
+#[test]
+fn removed_submodule_stays_unresolved_until_acknowledged() {
+    let s = Scratch::new("removed-submodule");
+    let gitlink = |sha: &str| format!("160000,{sha},anki");
+    s.upstream("master", |s| {
+        let base = "1".repeat(40);
+        s.git(&["update-index", "--add", "--cacheinfo", &gitlink(&base)]);
+        s.git(&["commit", "-q", "-m", "upstream: add anki"]);
+    });
+    s.git(&["merge", "-q", "--no-edit", "upstream"]);
+    let ours = "2".repeat(40);
+    s.git(&["update-index", "--cacheinfo", &gitlink(&ours)]);
+    s.git(&["commit", "-q", "-m", "feat: move anki"]);
+    s.upstream("master", |s| {
+        s.git(&["update-index", "--force-remove", "--", "anki"]);
+        s.git(&["commit", "-q", "-m", "upstream: remove anki"]);
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    assert_conflict_body(&s, "anki");
+    assert!(s.git(&["ls-tree", "HEAD", "anki"]).contains(&ours));
+
+    // A malformed acknowledgement must not stop sync or hide the conflict.
+    s.git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fix: keep anki",
+        "-m",
+        "Sync-resolved: anki",
+    ]);
+    assert_conflict_body(&s, "anki");
+
+    // Keeping the existing link is an intentional resolution, not a byte change.
+    s.git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fix: keep anki",
+        "-m",
+        "Sync-resolved: [\"anki\"]",
+    ]);
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
 #[test]
 fn submodule_conflict_keeps_ours() {
     let s = Scratch::new("submodule");
