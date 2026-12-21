@@ -11,6 +11,10 @@
 //! with the account's pull request bypass once its checks pass and it still
 //! carries the change. Nothing is ever force-pushed.
 
+use std::collections::BTreeSet;
+
+use serde::Deserialize;
+
 use crate::github::{NewPull, Pull};
 use crate::workspace::{Push, Workspace};
 
@@ -26,10 +30,80 @@ pub trait Pulls {
     fn close_pull(&self, repo: &str, number: u64, comment: &str) -> Result<(), String>;
     /// Squash-merges, or joins the merge queue, once the branch's rules are met.
     fn auto_merge(&self, repo: &str, number: u64) -> Result<(), String>;
-    /// Where the pull request's checks stand.
-    fn checks(&self, repo: &str, number: u64) -> Result<Checks, String>;
-    /// Squash-merges now with the account's pull request bypass.
-    fn bypass_merge(&self, repo: &str, number: u64) -> Result<(), String>;
+    /// Verifies the complete change and returns the immutable revisions.
+    fn generated_revision(
+        &self,
+        repo: &str,
+        number: u64,
+        base: &str,
+        change: &Change,
+    ) -> Result<Revision, String>;
+    /// Checks the same revision, not a later head.
+    fn checks(&self, repo: &str, number: u64, revision: &Revision) -> Result<Checks, String>;
+    /// Squash-merges only the verified head with the account's pull request bypass.
+    fn bypass_merge(&self, repo: &str, number: u64, head: &str) -> Result<(), String>;
+}
+
+/// The immutable base and head of a verified fallback pull request.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Revision {
+    pub base: String,
+    pub head: String,
+}
+
+/// A root tree entry, including every mode and object ID, not just file names.
+#[derive(Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct TreeEntry {
+    pub path: String,
+    pub mode: String,
+    pub sha: String,
+}
+
+fn entry<'a>(tree: &'a [TreeEntry], path: &str) -> Option<&'a TreeEntry> {
+    tree.iter().find(|item| item.path == path)
+}
+
+/// All changes since the merge base must be among the generated root files.
+/// Refuse a base that independently changed any generated file to other text.
+pub(crate) fn generated_only(
+    ancestor: &[TreeEntry],
+    base: &[TreeEntry],
+    head: &[TreeEntry],
+    files: &[(String, String)],
+) -> bool {
+    let paths: BTreeSet<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
+    if paths.is_empty()
+        || paths.len() != files.len()
+        || !paths
+            .iter()
+            .all(|path| matches!(*path, "AGENTS.md" | "CLAUDE.md" | "ankiquest-art.json"))
+    {
+        return false;
+    }
+
+    // Reject malformed tree data, then compare the complete root trees. A
+    // change anywhere below an unrelated directory changes its tree object ID.
+    for tree in [ancestor, base, head] {
+        let names: BTreeSet<_> = tree.iter().map(|item| &item.path).collect();
+        if names.len() != tree.len() {
+            return false;
+        }
+    }
+    for item in ancestor.iter().chain(head) {
+        if !paths.contains(item.path.as_str())
+            && entry(ancestor, &item.path) != entry(head, &item.path)
+        {
+            return false;
+        }
+    }
+
+    // Generated files must be ordinary non-executable files. A symlink,
+    // removal or nonregular mode cannot be authorized by matching text alone.
+    paths.iter().all(|path| {
+        let proposed = entry(head, path);
+        proposed.is_some_and(|item| item.mode == "100644")
+            && (entry(base, path) == entry(ancestor, path) || entry(base, path) == proposed)
+    })
 }
 
 /// Where a pull request's checks stand.
@@ -178,7 +252,7 @@ fn propose(
             work.checkout(repo, &change.fallback)?;
             // Unchanged since the last run: merge it once its checks pass
             if change.current(work) {
-                return settle(gh, repo, pull, reason);
+                return settle(gh, change, base, pull, reason);
             }
             change.write(work)?;
             work.push(&change.fallback, &message, Push::Update)?;
@@ -209,14 +283,22 @@ fn propose(
 
 /// An open fallback pull request that already has the files: merged with
 /// the bypass once its checks pass, left waiting otherwise.
-fn settle(gh: &impl Pulls, repo: &str, pull: Pull, reason: String) -> Result<Outcome, String> {
-    if gh.checks(repo, pull.number)? != Checks::Passed {
+fn settle(
+    gh: &impl Pulls,
+    change: &Change,
+    base: &str,
+    pull: Pull,
+    reason: String,
+) -> Result<Outcome, String> {
+    let repo = change.repo.as_str();
+    let revision = gh.generated_revision(repo, pull.number, base, change)?;
+    if gh.checks(repo, pull.number, &revision)? != Checks::Passed {
         return Ok(Outcome::Proposed {
             url: pull.html_url,
             reason,
         });
     }
-    gh.bypass_merge(repo, pull.number)?;
+    gh.bypass_merge(repo, pull.number, &revision.head)?;
     Ok(Outcome::Merged { url: pull.html_url })
 }
 
@@ -241,8 +323,8 @@ pub fn line(repo: &str, outcome: &Outcome) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::cell::{Cell, RefCell};
+    use std::collections::{BTreeMap, HashMap};
 
     use super::*;
 
@@ -260,6 +342,10 @@ mod tests {
         open: Option<Pull>,
         /// The open pull request's checks.
         checks: Checks,
+        /// Simulates a new head after the check result was captured.
+        move_head_on_checks: Cell<bool>,
+        /// The API cannot establish an immutable head.
+        head_unavailable: bool,
         checkout: RefCell<(String, HashMap<String, String>)>,
         log: RefCell<Vec<String>>,
     }
@@ -281,6 +367,24 @@ mod tests {
 
         fn master(&self, path: &str) -> Option<String> {
             self.branches.borrow()["master"].get(path).cloned()
+        }
+
+        // Stable synthetic object IDs based on the complete tree contents.
+        fn revision(&self, branch: &str) -> String {
+            let branches = self.branches.borrow();
+            let files: BTreeMap<_, _> = branches[branch].iter().collect();
+            format!("{files:?}")
+        }
+
+        fn tree(&self, branch: &str) -> Vec<TreeEntry> {
+            self.branches.borrow()[branch]
+                .iter()
+                .map(|(path, text)| TreeEntry {
+                    path: path.clone(),
+                    mode: "100644".into(),
+                    sha: text.clone(),
+                })
+                .collect()
         }
     }
 
@@ -396,11 +500,52 @@ mod tests {
             Ok(())
         }
 
-        fn checks(&self, _repo: &str, _number: u64) -> Result<Checks, String> {
+        fn generated_revision(
+            &self,
+            _repo: &str,
+            _number: u64,
+            base: &str,
+            change: &Change,
+        ) -> Result<Revision, String> {
+            if self.head_unavailable {
+                return Err("head unavailable".into());
+            }
+            let target = self.tree(base);
+            let head = self.tree(FALLBACK);
+            if !generated_only(&target, &target, &head, &change.files)
+                || !change
+                    .files
+                    .iter()
+                    .all(|(path, text)| self.branches.borrow()[FALLBACK].get(path) == Some(text))
+            {
+                return Err("unexpected changes".into());
+            }
+            Ok(Revision {
+                base: self.revision(base),
+                head: self.revision(FALLBACK),
+            })
+        }
+
+        fn checks(&self, _repo: &str, _number: u64, revision: &Revision) -> Result<Checks, String> {
+            let head = self.revision(FALLBACK);
+            let base = self.revision("master");
+            if head != revision.head || base != revision.base {
+                return Err("revision changed".into());
+            }
+            if self.move_head_on_checks.replace(false) {
+                self.branches
+                    .borrow_mut()
+                    .get_mut(FALLBACK)
+                    .unwrap()
+                    .insert("AGENTS.md".into(), "newer rules\n".into());
+            }
             Ok(self.checks)
         }
 
-        fn bypass_merge(&self, _repo: &str, number: u64) -> Result<(), String> {
+        fn bypass_merge(&self, _repo: &str, number: u64, head: &str) -> Result<(), String> {
+            if self.revision(FALLBACK) != head {
+                return Err("head changed".into());
+            }
             self.log.borrow_mut().push(format!("merge #{number}"));
             Ok(())
         }
@@ -439,6 +584,75 @@ mod tests {
             "AnkiQuest/AnkiQuest-Server: merged https://github.com/o/r/pull/3 \
              with the pull request bypass"
         );
+    }
+
+    #[test]
+    fn refuses_a_fallback_with_unrelated_changes() {
+        let r = waiting(Checks::Passed);
+        r.branches
+            .borrow_mut()
+            .get_mut(FALLBACK)
+            .unwrap()
+            .insert("unrelated.txt".into(), "unrelated\n".into());
+
+        let result = land(&r, &r, &change());
+        assert!(!matches!(&result, Ok(Outcome::Merged { .. })), "{result:?}");
+        assert!(!r.log().iter().any(|entry| entry == "merge #3"));
+    }
+
+    #[test]
+    fn refuses_a_fallback_that_changes_during_check_verification() {
+        let r = waiting(Checks::Passed);
+        r.move_head_on_checks.set(true);
+
+        let result = land(&r, &r, &change());
+        assert!(!matches!(&result, Ok(Outcome::Merged { .. })), "{result:?}");
+        assert!(!r.log().iter().any(|entry| entry == "merge #3"));
+    }
+
+    #[test]
+    fn refuses_a_fallback_without_a_verified_head() {
+        let mut r = waiting(Checks::Passed);
+        r.head_unavailable = true;
+
+        assert!(land(&r, &r, &change()).is_err());
+        assert!(!r.log().iter().any(|entry| entry == "merge #3"));
+    }
+
+    #[test]
+    fn rejects_nonregular_generated_files() {
+        let r = waiting(Checks::Passed);
+        let target = r.tree("master");
+        let mut head = r.tree(FALLBACK);
+        head[0].mode = "120000".into();
+
+        assert!(!generated_only(&target, &target, &head, &change().files));
+    }
+
+    #[test]
+    fn rejects_independent_changes_to_generated_files() {
+        let r = waiting(Checks::Passed);
+        let ancestor = r.tree("master");
+        let head = r.tree(FALLBACK);
+        let mut target = r.tree("master");
+        target[0].sha = "other rules".into();
+
+        assert!(!generated_only(&ancestor, &target, &head, &change().files));
+    }
+
+    #[test]
+    fn accepts_unrelated_changes_on_the_base_only() {
+        let r = waiting(Checks::Passed);
+        let ancestor = r.tree("master");
+        let head = r.tree(FALLBACK);
+        let mut target = r.tree("master");
+        target.push(TreeEntry {
+            path: "unrelated".into(),
+            mode: "100644".into(),
+            sha: "new".into(),
+        });
+
+        assert!(generated_only(&ancestor, &target, &head, &change().files));
     }
 
     #[test]
