@@ -513,9 +513,10 @@ mod tests {
             let target = self.tree(base);
             let head = self.tree(FALLBACK);
             if !generated_only(&target, &target, &head, &change.files)
-                || !change.files.iter().all(|(path, text)| {
-                    self.branches.borrow()[FALLBACK].get(path) == Some(text)
-                })
+                || !change
+                    .files
+                    .iter()
+                    .all(|(path, text)| self.branches.borrow()[FALLBACK].get(path) == Some(text))
             {
                 return Err("unexpected changes".into());
             }

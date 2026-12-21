@@ -565,7 +565,9 @@ impl crate::land::Pulls for Gh {
         let base_tree = self.root_tree(repo, &pull.base.sha)?;
         let head_tree = self.root_tree(repo, &pull.head.sha)?;
         if !generated_only(&before, &base_tree, &head_tree, &change.files) {
-            return Err(format!("#{number}: unexpected changes outside the generated update"));
+            return Err(format!(
+                "#{number}: unexpected changes outside the generated update"
+            ));
         }
         for (path, text) in &change.files {
             if GitHub::file(self, repo, path, &pull.head.sha)? != *text {
@@ -594,7 +596,9 @@ impl crate::land::Pulls for Gh {
         let out = gh(&args)?;
         let view: RawChecks = serde_json::from_str(&out).map_err(|e| format!("#{number}: {e}"))?;
         if view.base != revision.base || view.head != revision.head {
-            return Err(format!("#{number}: revision changed before checks were verified"));
+            return Err(format!(
+                "#{number}: revision changed before checks were verified"
+            ));
         }
         Ok(rollup(&view.status_check_rollup))
     }
