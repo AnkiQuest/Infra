@@ -385,6 +385,17 @@ fn removed_submodule_stays_unresolved_until_acknowledged() {
     assert_conflict_body(&s, "anki");
     assert!(s.git(&["ls-tree", "HEAD", "anki"]).contains(&ours));
 
+    // A malformed acknowledgement must not stop sync or hide the conflict.
+    s.git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fix: keep anki",
+        "-m",
+        "Sync-resolved: anki",
+    ]);
+    assert_conflict_body(&s, "anki");
+
     // Keeping the existing link is an intentional resolution, not a byte change.
     s.git(&[
         "commit",
