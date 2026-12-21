@@ -35,17 +35,24 @@ jobs:
         with:
           retries: 5
           script: |
-            const { addLabel, removeLabel, hasLabel } = require('./ankiquest-dev/.github/scripts/labels.ts');
+            const { Outcome, addLabel, removeLabel, hasLabel } = require('./ankiquest-dev/.github/scripts/labels.ts');
             const LABEL = 'Needs Triage';
             const { owner, repo } = context.repo;
+            const issue_number = context.payload.issue.number;
+            const readIssue = async () => (await github.rest.issues.get({ owner, repo, issue_number })).data;
+            const target = (issue) => ({ github, core, owner, repo, issue_number, labels: issue.labels, name: LABEL });
+            const untriaged = (issue) => issue.state === 'open' && issue.labels.every((label) => hasLabel([label], LABEL));
 
             // Read the issue now: the payload of a delayed run can be stale.
-            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: context.payload.issue.number });
-            const target = { github, core, owner, repo, issue_number: issue.number, labels: issue.labels, name: LABEL };
-            const untriaged = issue.state === 'open' && issue.labels.every((label) => hasLabel([label], LABEL));
-
-            if (untriaged && ['opened', 'reopened'].includes(context.payload.action)) {
-              await addLabel(target);
-            } else if (!untriaged) {
-              await removeLabel(target);
+            let issue = await readIssue();
+            if (untriaged(issue) && ['opened', 'reopened'].includes(context.payload.action)) {
+              if (await addLabel(target(issue)) !== Outcome.UNCHANGED) {
+                // A competing labeled or closed event may have finished while
+                // this run was adding. Re-read to remove a stale addition;
+                // do not add again if someone removed the label.
+                issue = await readIssue();
+              }
+            }
+            if (!untriaged(issue)) {
+              await removeLabel(target(issue));
             }

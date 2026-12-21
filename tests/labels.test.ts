@@ -659,3 +659,83 @@ test('the label jobs make their label calls through labels.ts', () => {
   }
   assert.match(fs.readFileSync(CONFLICT_SCAN, 'utf8'), /LABELS_SCRIPT: \$\{\{ github\.action_path \}\}\/\.\.\/\.\.\/scripts\/labels\.ts/);
 });
+
+// The issue workflow reads snapshots, just like the GitHub API. A barrier
+// before an add lets another event run after the old snapshot was read.
+const TRIAGE = 'Needs Triage';
+
+function issueLabels(state = 'open', names: string[] = [], beforeAdd?: () => Promise<void>, afterAdd?: (labels: {name: string}[]) => void) {
+  const issue = {number: 1, state, labels: names.map(name => ({name}))};
+  const calls: Call[] = [];
+  const github = {rest: {issues: {
+    get: async () => ({data: structuredClone(issue)}),
+    addLabels: async (args: {labels: string[]}) => {
+      calls.push({action: 'add', labels: args.labels});
+      await beforeAdd?.();
+      issue.labels.push(...args.labels.map(name => ({name})));
+      afterAdd?.(issue.labels);
+    },
+    removeLabel: async (args: {name: string}) => {
+      calls.push({action: 'remove', labels: [args.name]});
+      issue.labels = issue.labels.filter(label => label.name.toLowerCase() !== args.name.toLowerCase());
+    },
+  }}};
+  const core = {info: () => {}, warning: () => {}};
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  const script = jobScript('issue-labels.yml', 'triage');
+  const run = (action: string) => new AsyncFunction('github', 'context', 'core', 'require', script)(
+    github, {repo: REPO, payload: {action, issue: {number: issue.number}}}, core, jobRequire);
+  return {issue, calls, run};
+}
+
+for (const action of ['opened', 'reopened']) {
+  test(`an ${action} issue gets Needs Triage once`, async () => {
+    const {issue, calls, run} = issueLabels();
+    await run(action);
+    await run(action);
+    assert.deepEqual(issue.labels, [{name: TRIAGE}]);
+    assert.deepEqual(calls, [{action: 'add', labels: [TRIAGE]}]);
+  });
+}
+
+test('issue triage keeps unrelated labels and does not restore a manually removed label', async () => {
+  const {issue, calls, run} = issueLabels('open', ['server', TRIAGE]);
+  await run('labeled');
+  assert.deepEqual(issue.labels, [{name: 'server'}]);
+  assert.deepEqual(calls, [{action: 'remove', labels: [TRIAGE]}]);
+
+  // A maintainer can remove the label after the add succeeds, before the
+  // job's second read. Cleanup must not interpret that as a new request.
+  const manuallyRemoved = issueLabels('open', [], undefined, labels => { labels.length = 0; });
+  await manuallyRemoved.run('opened');
+  assert.deepEqual(manuallyRemoved.issue.labels, []);
+  assert.deepEqual(manuallyRemoved.calls, [{action: 'add', labels: [TRIAGE]}]);
+
+  const unlabeled = issueLabels();
+  await unlabeled.run('labeled');
+  assert.deepEqual(unlabeled.issue.labels, []);
+  assert.deepEqual(unlabeled.calls, []);
+});
+
+for (const competing of ['labeled', 'closed']) {
+  test(`an overlapping ${competing} event corrects a stale Needs Triage addition`, {timeout: 2000}, async () => {
+    const started = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const {issue, calls, run} = issueLabels('open', [], async () => {
+      started.resolve();
+      await resume.promise;
+    });
+    const opened = run('opened');
+    await started.promise;
+    if (competing === 'labeled') issue.labels.push({name: 'server'});
+    else issue.state = 'closed';
+    await run(competing);
+    resume.resolve();
+    await opened;
+    assert.deepEqual(issue.labels, competing === 'labeled' ? [{name: 'server'}] : []);
+    assert.deepEqual(calls, [
+      {action: 'add', labels: [TRIAGE]},
+      {action: 'remove', labels: [TRIAGE]},
+    ]);
+  });
+}
