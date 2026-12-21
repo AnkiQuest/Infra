@@ -12,6 +12,7 @@ use std::fs;
 use crate::agents::CLAUDE;
 use crate::git::{Failure, GITLINK, Repo};
 use crate::pr;
+use crate::status::CONFLICT_RECORD;
 
 /// The generated files; a conflict in them is resolved by writing them.
 const GENERATED: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
@@ -38,6 +39,12 @@ pub enum Conflict {
 }
 
 impl Conflict {
+    fn path(&self) -> &str {
+        match self {
+            Conflict::File(path) | Conflict::Submodule { path, .. } => path,
+        }
+    }
+
     fn line(&self) -> String {
         match self {
             Conflict::File(path) => format!("- {path}"),
@@ -110,6 +117,9 @@ pub fn merge(repo: &Repo, rev: &str, upstream: &str, agents: &str) -> Result<Out
             "\n\nConflicts, committed unresolved:\n{}",
             lines.join("\n")
         ));
+        let paths: Vec<&str> = conflicts.iter().map(Conflict::path).collect();
+        let record = serde_json::to_string(&paths).map_err(|e| e.to_string())?;
+        body.push_str(&format!("\n\n{CONFLICT_RECORD}{record}"));
     }
     repo.run(&["commit", "-q", "--no-verify", "-m", &subject, "-m", &body])?;
     Ok(Outcome::Merged(conflicts))

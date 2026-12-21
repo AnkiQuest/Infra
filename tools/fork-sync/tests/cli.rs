@@ -364,6 +364,41 @@ fn modify_delete_conflict_stays_unresolved() {
 }
 
 #[test]
+fn removed_submodule_stays_unresolved_until_acknowledged() {
+    let s = Scratch::new("removed-submodule");
+    let gitlink = |sha: &str| format!("160000,{sha},anki");
+    s.upstream("master", |s| {
+        let base = "1".repeat(40);
+        s.git(&["update-index", "--add", "--cacheinfo", &gitlink(&base)]);
+        s.git(&["commit", "-q", "-m", "upstream: add anki"]);
+    });
+    s.git(&["merge", "-q", "--no-edit", "upstream"]);
+    let ours = "2".repeat(40);
+    s.git(&["update-index", "--cacheinfo", &gitlink(&ours)]);
+    s.git(&["commit", "-q", "-m", "feat: move anki"]);
+    s.upstream("master", |s| {
+        s.git(&["update-index", "--force-remove", "--", "anki"]);
+        s.git(&["commit", "-q", "-m", "upstream: remove anki"]);
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    assert_conflict_body(&s, "anki");
+    assert!(s.git(&["ls-tree", "HEAD", "anki"]).contains(&ours));
+
+    // Keeping the existing link is an intentional resolution, not a byte change.
+    s.git(&[
+        "commit",
+        "--allow-empty",
+        "-m",
+        "fix: keep anki",
+        "-m",
+        "Sync-resolved: [\"anki\"]",
+    ]);
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
+#[test]
 fn submodule_conflict_keeps_ours() {
     let s = Scratch::new("submodule");
     let gitlink = |sha: &str| format!("160000,{sha},anki");

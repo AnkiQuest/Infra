@@ -4,8 +4,17 @@
 //! git on every run, so the pull request describes the whole branch, not
 //! only the last merge.
 
+use std::collections::BTreeSet;
+
 use crate::git::Repo;
 use crate::guidance;
+
+/// Records paths that a generated merge committed unresolved. JSON preserves
+/// path names without relying on markers or the human-readable commit body.
+pub(crate) const CONFLICT_RECORD: &str = "Sync-conflicts: ";
+
+/// Explicit acknowledgement when resolving a path without changing its bytes.
+pub(crate) const RESOLUTION_RECORD: &str = "Sync-resolved: ";
 
 /// Whether the branch changes the upstream guidance in AGENTS.md.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +37,8 @@ pub struct Status {
     pub commit: String,
     /// Upstream commits the fork's branch doesn't have yet.
     pub commits: u64,
-    /// Files the branch adds conflict markers to.
-    pub markers: Vec<String>,
+    /// Files the branch still has unresolved conflicts in.
+    pub unresolved: Vec<String>,
     pub submodules: Vec<Submodule>,
     pub guidance: Guidance,
 }
@@ -51,13 +60,114 @@ pub fn read(repo: &Repo, base: &str, rev: &str) -> Result<Status, String> {
         Guidance::Changed
     };
 
+    let submodules = submodules(repo, base, &commit)?;
+    let mut unresolved = recorded(repo, base)?;
+    unresolved.extend(markers(repo, base)?);
+    for link in &submodules {
+        unresolved.remove(&link.path);
+    }
+
     Ok(Status {
-        markers: markers(repo, base)?,
-        submodules: submodules(repo, base, &commit)?,
+        unresolved: unresolved.into_iter().collect(),
+        submodules,
         commit,
         commits,
         guidance,
     })
+}
+
+/// Replays conflict records on the sync branch's first-parent history.
+/// A later merge alone does not resolve an earlier conflict; a separate
+/// commit must change the path or explicitly acknowledge keeping its bytes.
+fn recorded(repo: &Repo, base: &str) -> Result<BTreeSet<String>, String> {
+    let history = repo.run(&[
+        "rev-list",
+        "--first-parent",
+        "--reverse",
+        "--parents",
+        &format!("{base}..HEAD"),
+    ])?;
+    let mut unresolved = BTreeSet::new();
+    for line in history.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        let [commit, parents @ ..] = fields.as_slice() else {
+            continue;
+        };
+        if parents.len() > 1 {
+            let message = repo.run(&["show", "-s", "--format=%B", commit])?;
+            unresolved.extend(conflict_paths(&message)?);
+            continue;
+        }
+
+        // A resolution is an explicit subsequent commit on the sync branch.
+        if unresolved.is_empty() {
+            continue;
+        }
+        let Some(parent) = parents.first() else {
+            continue;
+        };
+        let changed = repo.run(&[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            parent,
+            commit,
+            "--",
+        ])?;
+        let message = repo.run(&["show", "-s", "--format=%B", commit])?;
+        let explicit = record(&message, RESOLUTION_RECORD)?.unwrap_or_default();
+        for path in changed.split('\0').chain(explicit.iter().map(String::as_str)) {
+            if unresolved.contains(path) && !has_markers(repo, commit, path)? {
+                unresolved.remove(path);
+            }
+        }
+    }
+    Ok(unresolved)
+}
+
+fn record(message: &str, prefix: &str) -> Result<Option<Vec<String>>, String> {
+    message
+        .lines()
+        .find_map(|line| line.strip_prefix(prefix))
+        .map(|json| serde_json::from_str(json).map_err(|e| format!("{prefix}{e}")))
+        .transpose()
+}
+
+fn conflict_paths(message: &str) -> Result<Vec<String>, String> {
+    if let Some(paths) = record(message, CONFLICT_RECORD)? {
+        return Ok(paths);
+    }
+
+    // Existing sync merges predate the structured record.
+    let Some((_, lines)) = message.split_once("Conflicts, committed unresolved:\n") else {
+        return Ok(Vec::new());
+    };
+    Ok(lines
+        .lines()
+        .map_while(|line| line.strip_prefix("- "))
+        .map(|line| {
+            let path = line
+                .strip_suffix(" (submodule kept; upstream removed it)")
+                .or_else(|| {
+                    line.rsplit_once(" (submodule kept at ours; upstream: ")
+                        .and_then(|(path, rest)| {
+                            rest.strip_suffix(')')
+                                .filter(|sha| sha.len() == 40)
+                                .map(|_| path)
+                        })
+                })
+                .unwrap_or(line);
+            path.to_owned()
+        })
+        .collect())
+}
+
+fn has_markers(repo: &Repo, commit: &str, path: &str) -> Result<bool, String> {
+    Ok(repo.show(commit, path)?.is_some_and(|text| {
+        text.lines()
+            .any(|line| line.starts_with("<<<<<<< ") || line.starts_with(">>>>>>> "))
+    }))
 }
 
 /// Files whose lines added on the branch include a conflict marker.
