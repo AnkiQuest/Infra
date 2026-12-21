@@ -37,8 +37,22 @@ pull request; it stays open until merged.
 
 The forks are listed in `sync/forks.json`, read by `sync.yml` and `agents.yml`. The
 logic is `tools/fork-sync`, a Rust tool tested by the `Sync and agents check` workflow
-(`cargo test` in `tools/fork-sync`); the workflows only call `gh` and `git`
-around it.
+(`cargo test` in `tools/fork-sync`). The workflows use `source-watch propose`
+to publish a new proposal after the merge or backend update.
+
+## Reusing proposal branches
+
+Sync, backend bumps, watched pins and the agents and art fallback jobs
+only fast-forward branches. An open pull request gets updates on top of
+its branch. A closed, unmerged proposal stays on hold even if its branch
+is gone. Reopen the proposal to resume it.
+
+Without an open pull request, the job can create a missing branch or advance
+a tip already in the base history. For a squash merge, it checks that the
+latest pull request merged the exact tip into the requested base. It keeps
+that tip as a second parent without changing the new proposal's tree.
+An unexpected tip stops the job. Inspect the branch and open a pull request
+for the outstanding work before retrying. No job deletes the branch.
 
 ## AGENTS.md
 

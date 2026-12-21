@@ -4,6 +4,7 @@
 //! jobs (.github/workflows/sync.yml).
 //!
 //!   source-watch matrix <forks.json> <watched.json>
+//!   source-watch propose <repo> <base> <branch> <workdir>
 //!   source-watch preview <donor> <target> <reviewed> <tip> <owner/repo> [--patches-only]
 //!   source-watch preview-history <donor> <target> <reviewed> <tip> <owner/repo> [previous-filtered]
 //!   source-watch report <watched.json> <fallback> <summary> <workdir>
@@ -55,11 +56,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use github::Gh;
+use github::{Gh, GitHub};
 use watched::Apply;
 use workspace::{Checkout, Git, Role};
 
-const USAGE: &str = "usage: source-watch matrix <forks.json> <watched.json> | report <watched.json> <fallback> <summary> <workdir> | preview <donor> <target> <reviewed> <tip> <owner/repo> [--patches-only] | preview-history <donor> <target> <reviewed> <tip> <owner/repo> [previous-filtered] | mirror <mirrors.json> <base> <summary> <workdir> | land <repo> <fallback> <title> <message> <body> <summary> <workdir> <path>=<file>...";
+const USAGE: &str = "usage: source-watch matrix <forks.json> <watched.json> | propose <repo> <base> <branch> <workdir> | report <watched.json> <fallback> <summary> <workdir> | preview <donor> <target> <reviewed> <tip> <owner/repo> [--patches-only] | preview-history <donor> <target> <reviewed> <tip> <owner/repo> [previous-filtered] | mirror <mirrors.json> <base> <summary> <workdir> | land <repo> <fallback> <title> <message> <body> <summary> <workdir> <path>=<file>...";
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -89,6 +90,12 @@ fn main() -> ExitCode {
             "--patches-only",
         ] => preview(donor, target, from, tip, source, Apply::PatchOnly),
         ["matrix", forks, watched] => matrix(forks, watched),
+        ["propose", repo, base, branch, workdir] => {
+            let work = Checkout::new(PathBuf::from(workdir));
+            Gh::new(None)
+                .previous_pull(repo, branch)
+                .and_then(|prior| work.propose(base, branch, prior))
+        }
         ["report", watched, fallback, summary, workdir] => {
             report(watched, fallback, summary, workdir)
         }
