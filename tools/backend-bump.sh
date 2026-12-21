@@ -24,8 +24,11 @@ maven_request() { # <repository path> [curl options]
   shift
   local base response
   for base in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
-    if response=$(curl -fs --connect-timeout 5 --max-time 15 "$@" "$base/$path"); then
-      printf '%s\n' "$response"
+    # curl -f still accepts redirects. Require exactly HTTP 200 before
+    # treating the requested metadata or POM as available.
+    if response=$(curl -fs --connect-timeout 5 --max-time 15 --write-out '\n%{http_code}' "$@" "$base/$path") &&
+      [ "${response##*$'\n'}" = 200 ]; then
+      printf '%s\n' "${response%$'\n'*}"
       return 0
     fi
   done
