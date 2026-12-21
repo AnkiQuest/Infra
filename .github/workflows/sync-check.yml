@@ -61,6 +61,35 @@ jobs:
             echo "::error file=$hook::A Co-authored-by trailer must be refused."; exit 1
           fi
 
+          # Compare the parsed trailer block, not substrings in the message.
+          # Accumulate failures so each independent regression runs.
+          failed=0
+          exact() { # message file, comma-separated model identifiers
+            ANKIQUEST_ASSISTED_BY="$2" "$hook" "$1"
+            actual=$(git interpret-trailers --parse "$1" | sed -n 's/^Assisted-by: //p')
+            expected=$(printf '%s\n' "$2" | tr ',' '\n')
+            if [ "$actual" != "$expected" ]; then
+              echo "::error file=$hook::Expected exact Assisted-by trailers in $2"
+              printf 'Expected:\n%s\nActual:\n%s\n' "$expected" "$actual"
+              failed=1
+            fi
+            cp "$1" "$1.before"
+            ANKIQUEST_ASSISTED_BY="$2" "$hook" "$1"
+            if ! cmp -s "$1.before" "$1"; then
+              echo "::error file=$hook::The second run changed the message for $2"
+              failed=1
+            fi
+          }
+          # A longer model identifier must not suppress a shorter one.
+          printf 'fix: a change\n\nA body.\n' > "$tmp/long-first"
+          exact "$tmp/long-first" "Example xhigh,Example"
+          printf 'fix: a change\n\nA body.\n' > "$tmp/short-first"
+          exact "$tmp/short-first" "Example,Example xhigh"
+          # A prose mention of the identifier is not a trailer.
+          printf 'fix: a change\n\nA body mentions Assisted-by: Example without a trailer.\n' > "$tmp/prose"
+          exact "$tmp/prose" "Example"
+          exit "$failed"
+
       - name: Check the rules' layout
         run: |
           status=0
