@@ -228,7 +228,6 @@ fn find_gradle(clone: &Path) -> Result<String, String> {
     }
 }
 
-/// Creates the fork, sets it up like the other forks and opens the CI pull request.
 /// Reject links in the checkout before reading a notice or writing a file.
 fn check_target(clone: &Path, relative: &str) -> Result<(), String> {
     let mut path = clone.to_owned();
@@ -336,6 +335,7 @@ fn prepare(args: &Args, fork: &mut Fork, work: &Path) -> Result<PathBuf, String>
     Ok(body)
 }
 
+/// Creates the fork, sets it up like the other forks and opens the CI pull request.
 fn adopt(args: &Args) -> Result<(), String> {
     let mode = args.mode;
     // Absolute: git runs inside the clone and reads the commit message from here.
