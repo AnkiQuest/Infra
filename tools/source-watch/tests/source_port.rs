@@ -1560,7 +1560,10 @@ esac
         String::from_utf8_lossy(&rewritten.stdout)
     );
     assert_eq!(success(git(&remote, &["rev-parse", &branch])), pushed);
-    assert_eq!(success(git(&remote, &["rev-parse", "master"])), latest_target);
+    assert_eq!(
+        success(git(&remote, &["rev-parse", "master"])),
+        latest_target
+    );
     assert!(!git(&remote, &["cat-file", "-e", &tip]).status.success());
     assert!(!git(&remote, &["cat-file", "-e", &blocked]).status.success());
 }
