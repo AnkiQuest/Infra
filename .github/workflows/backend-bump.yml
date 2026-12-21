@@ -75,13 +75,11 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Wait for Maven Central
-        if: steps.find.outputs.version != ''
         env:
           VERSION: ${{ steps.find.outputs.version }}
         run: tools/backend-bump.sh wait "$VERSION"
 
       - name: Clone the app
-        if: steps.find.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
         run: |
@@ -90,7 +88,6 @@ jobs:
           git -C app sparse-checkout set --no-cone /gradle/libs.versions.toml
 
       - name: Open or update the pull request
-        if: steps.find.outputs.version != ''
         env:
           GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
           VERSION: ${{ steps.find.outputs.version }}
