@@ -296,6 +296,73 @@ fn conflict_is_committed_with_markers() {
     assert!(body.starts_with("Merges 2 new commits"), "{body}");
 }
 
+fn assert_conflict_body(s: &Scratch, path: &str) {
+    let body = s.body();
+    assert!(body.contains("## Conflicts"), "{body}");
+    assert!(body.contains(path), "{body}");
+}
+
+#[test]
+fn binary_conflict_stays_unresolved() {
+    let s = Scratch::new("binary-conflict");
+    s.upstream("master", |s| {
+        fs::write(s.fork().join("image.bin"), [0, 1, 2]).unwrap();
+        s.commit("upstream: add binary");
+    });
+    s.git(&["merge", "-q", "--no-edit", "upstream"]);
+    fs::write(s.fork().join("image.bin"), [0, 3, 4]).unwrap();
+    s.commit("feat: change binary");
+    s.upstream("master", |s| {
+        fs::write(s.fork().join("image.bin"), [0, 5, 6]).unwrap();
+        s.commit("upstream: change binary");
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    let message = s.git(&["log", "-1", "--format=%b"]);
+    assert!(
+        message.contains("Conflicts, committed unresolved:\n- image.bin"),
+        "{message}"
+    );
+    assert_conflict_body(&s, "image.bin");
+
+    // An unrelated upstream update doesn't resolve the binary.
+    s.upstream(BRANCH, |s| {
+        s.write("later.txt", "later\n");
+        s.commit("upstream: later");
+    });
+    assert_eq!(s.sync(), "merged\n");
+    assert_conflict_body(&s, "image.bin");
+
+    fs::write(s.fork().join("image.bin"), [0, 7, 8]).unwrap();
+    s.commit("fix: resolve image.bin");
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
+#[test]
+fn modify_delete_conflict_stays_unresolved() {
+    let s = Scratch::new("modify-delete");
+    s.write("app.txt", "one\nours\nthree\n");
+    s.commit("feat: change app");
+    s.upstream("master", |s| {
+        fs::remove_file(s.fork().join("app.txt")).unwrap();
+        s.commit("upstream: remove app");
+    });
+
+    assert_eq!(s.sync(), "merged\n");
+    let message = s.git(&["log", "-1", "--format=%b"]);
+    assert!(
+        message.contains("Conflicts, committed unresolved:\n- app.txt"),
+        "{message}"
+    );
+    assert_conflict_body(&s, "app.txt");
+
+    fs::remove_file(s.fork().join("app.txt")).unwrap();
+    s.commit("fix: resolve app.txt");
+    let body = s.body();
+    assert!(!body.contains("## Conflicts"), "{body}");
+}
+
 #[test]
 fn submodule_conflict_keeps_ours() {
     let s = Scratch::new("submodule");
