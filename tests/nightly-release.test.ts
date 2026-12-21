@@ -139,3 +139,30 @@ test('fails once the retries are used up', () => {
   const run = publish({...published(['a.apk']), faults: [{match: 'release upload', times: 4}]});
   assert.notEqual(run.status, 0);
 });
+
+test('prefers the exact nightly tag over a newer unrelated prerelease draft', () => {
+  const start = published(['a.apk', 'old.apk']);
+  const unrelated: Release = {
+    id: 2, tag_name: 'untagged-2', name: 'Another prerelease',
+    body: 'Do not publish this draft.', draft: true, prerelease: true,
+    assets: ['unrelated.zip'],
+  };
+  const run = publish({...start, releases: [...start.releases!, unrelated], next: 3});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.state.releases.find(r => r.id === unrelated.id), unrelated);
+  const own = run.state.releases.filter(r => r.id === 1);
+  current({...run.state, releases: own});
+});
+
+test('does not repurpose an unrelated untagged prerelease when the nightly is absent', () => {
+  const unrelated: Release = {
+    id: 1, tag_name: 'untagged-1', name: 'Another prerelease',
+    body: 'Do not publish this draft.', draft: true, prerelease: true,
+    assets: ['unrelated.zip'],
+  };
+  const run = publish({releases: [unrelated], next: 2});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.state.releases.find(r => r.id === unrelated.id), unrelated);
+  const own = run.state.releases.filter(r => r.id !== unrelated.id);
+  current({...run.state, releases: own});
+});
