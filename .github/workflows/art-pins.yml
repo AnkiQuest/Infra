@@ -60,6 +60,7 @@ jobs:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    environment: fork-sync # FORK_SYNC_TOKEN, only for master
     env:
       GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
       ART_REPOS: AnkiQuest/ankiquest.github.io
