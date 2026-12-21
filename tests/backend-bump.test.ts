@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
@@ -147,3 +147,61 @@ for (const {name, fixture} of unusableListings) {
     assert.equal(result.stdout.trim(), '');
   });
 }
+
+const workflow = readFileSync('.github/workflows/backend-bump.yml', 'utf8');
+const findVersion = workflow
+  .split('      - name: Find the version\n')[1]
+  .split('\n      - name: ')[0]
+  .split('        run: |\n')[1]
+  .replace(/^ {10}/gm, '');
+
+function find(t: TestContext, dispatched = '', requested = '') {
+  const dir = mkdtempSync(join(tmpdir(), 'backend-find-'));
+  const tools = join(dir, 'tools');
+  mkdirSync(tools);
+  const mock = join(tools, 'backend-bump.sh');
+  const called = join(dir, 'called');
+  const output = join(dir, 'output');
+  // Simulate an unavailable Maven listing and record whether it was needed.
+  writeFileSync(mock, '#!/usr/bin/env bash\ntouch called\nexit 1\n', {mode: 0o755});
+  writeFileSync(output, '');
+  t.after(() => {
+    if (existsSync(called)) {
+      unlinkSync(called);
+    }
+    unlinkSync(output);
+    unlinkSync(mock);
+    rmdirSync(tools);
+    rmdirSync(dir);
+  });
+
+  const result = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', findVersion], {
+    cwd: dir,
+    env: {...process.env, GITHUB_OUTPUT: 'output', DISPATCHED: dispatched, REQUESTED: requested},
+    encoding: 'utf8',
+  });
+  assert.ifError(result.error);
+  assert.notEqual(result.status, null);
+  return {...result, output: readFileSync(output, 'utf8'), called: existsSync(called)};
+}
+
+test('the automatic workflow lookup reports a failed listing', t => {
+  const result = find(t);
+  assert.notEqual(result.status, 0);
+  assert.equal(result.output, '');
+  assert.equal(result.called, true);
+});
+
+test('the dispatch version takes precedence without an automatic lookup', t => {
+  const result = find(t, '3.0.0', '2.0.0');
+  assert.equal(result.status, 0);
+  assert.equal(result.output.trim(), 'version=3.0.0');
+  assert.equal(result.called, false);
+});
+
+test('the requested version does not require an automatic lookup', t => {
+  const result = find(t, '', '2.0.0');
+  assert.equal(result.status, 0);
+  assert.equal(result.output.trim(), 'version=2.0.0');
+  assert.equal(result.called, false);
+});
