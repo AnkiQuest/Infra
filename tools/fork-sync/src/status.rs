@@ -95,7 +95,7 @@ fn recorded(repo: &Repo, base: &str) -> Result<BTreeSet<String>, String> {
         };
         if parents.len() > 1 {
             let message = repo.run(&["show", "-s", "--format=%B", commit])?;
-            unresolved.extend(conflict_paths(&message)?);
+            unresolved.extend(record(&message, CONFLICT_RECORD)?.unwrap_or_default());
             continue;
         }
 
@@ -116,7 +116,11 @@ fn recorded(repo: &Repo, base: &str) -> Result<BTreeSet<String>, String> {
             "--",
         ])?;
         let message = repo.run(&["show", "-s", "--format=%B", commit])?;
-        let explicit = record(&message, RESOLUTION_RECORD)?.unwrap_or_default();
+        // A malformed acknowledgement cannot clear a conflict or stop sync.
+        let explicit = record(&message, RESOLUTION_RECORD)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
         for path in changed
             .split('\0')
             .chain(explicit.iter().map(String::as_str))
@@ -135,35 +139,6 @@ fn record(message: &str, prefix: &str) -> Result<Option<Vec<String>>, String> {
         .find_map(|line| line.strip_prefix(prefix))
         .map(|json| serde_json::from_str(json).map_err(|e| format!("{prefix}{e}")))
         .transpose()
-}
-
-fn conflict_paths(message: &str) -> Result<Vec<String>, String> {
-    if let Some(paths) = record(message, CONFLICT_RECORD)? {
-        return Ok(paths);
-    }
-
-    // Existing sync merges predate the structured record.
-    let Some((_, lines)) = message.split_once("Conflicts, committed unresolved:\n") else {
-        return Ok(Vec::new());
-    };
-    Ok(lines
-        .lines()
-        .map_while(|line| line.strip_prefix("- "))
-        .map(|line| {
-            let path = line
-                .strip_suffix(" (submodule kept; upstream removed it)")
-                .or_else(|| {
-                    line.rsplit_once(" (submodule kept at ours; upstream: ")
-                        .and_then(|(path, rest)| {
-                            rest.strip_suffix(')')
-                                .filter(|sha| sha.len() == 40)
-                                .map(|_| path)
-                        })
-                })
-                .unwrap_or(line);
-            path.to_owned()
-        })
-        .collect())
 }
 
 fn has_markers(repo: &Repo, commit: &str, path: &str) -> Result<bool, String> {
