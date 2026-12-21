@@ -117,7 +117,10 @@ fn recorded(repo: &Repo, base: &str) -> Result<BTreeSet<String>, String> {
         ])?;
         let message = repo.run(&["show", "-s", "--format=%B", commit])?;
         let explicit = record(&message, RESOLUTION_RECORD)?.unwrap_or_default();
-        for path in changed.split('\0').chain(explicit.iter().map(String::as_str)) {
+        for path in changed
+            .split('\0')
+            .chain(explicit.iter().map(String::as_str))
+        {
             if unresolved.contains(path) && !has_markers(repo, commit, path)? {
                 unresolved.remove(path);
             }
