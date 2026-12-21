@@ -286,10 +286,10 @@ Without direnv: `nix develop github:AnkiQuest/Infra#android`.
   Kotlin bindings with Gradle 9.8.0; nixpkgs has 9.9.
 - **AnkiQuest-Desktop.** The add-on tests that load Anki need `aqt` in a venv:
   `uv venv --python 3.12 && uv pip install -r tests/requirements-anki-26.9.4.txt`
-  (or `--python 3.9` with `requirements-anki-24.11.txt`, the oldest Anki the
-  add-on supports), then
-  `.venv/bin/python -m unittest discover -s tests`. uv's CPython and the PyQt6
-  wheels run through nix-ld.
+  then `.venv/bin/python -m unittest discover -s tests`. uv's CPython and the
+  PyQt6 wheels run through nix-ld. Anki 24.11 compatibility instead uses pinned
+  release-source checks and Python 3.9 tests with Anki and Qt stand-ins; see
+  [Desktop's compatibility checks](https://github.com/AnkiQuest/AnkiQuest-Desktop/blob/master/docs/desktop.md#run-the-checks).
 - **AnkiQuest/Anki-Android-Backend.** Its build runs `rustup target add` and
   `cargo install cargo-ndk@4.1.2`. The shell's `rustup` only accepts targets
   the pinned toolchain has; cargo-ndk 4.1.2 is on the path, and `cargo install`
