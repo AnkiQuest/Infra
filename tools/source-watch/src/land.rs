@@ -241,7 +241,7 @@ pub fn line(repo: &str, outcome: &Outcome) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::collections::HashMap;
 
     use super::*;
@@ -260,6 +260,8 @@ mod tests {
         open: Option<Pull>,
         /// The open pull request's checks.
         checks: Checks,
+        /// Simulates a new head after the check result was captured.
+        move_head_on_checks: Cell<bool>,
         checkout: RefCell<(String, HashMap<String, String>)>,
         log: RefCell<Vec<String>>,
     }
@@ -397,6 +399,13 @@ mod tests {
         }
 
         fn checks(&self, _repo: &str, _number: u64) -> Result<Checks, String> {
+            if self.move_head_on_checks.replace(false) {
+                self.branches
+                    .borrow_mut()
+                    .get_mut(FALLBACK)
+                    .unwrap()
+                    .insert("AGENTS.md".into(), "newer rules\n".into());
+            }
             Ok(self.checks)
         }
 
@@ -439,6 +448,30 @@ mod tests {
             "AnkiQuest/AnkiQuest-Server: merged https://github.com/o/r/pull/3 \
              with the pull request bypass"
         );
+    }
+
+    #[test]
+    fn refuses_a_fallback_with_unrelated_changes() {
+        let r = waiting(Checks::Passed);
+        r.branches
+            .borrow_mut()
+            .get_mut(FALLBACK)
+            .unwrap()
+            .insert("unrelated.txt".into(), "unrelated\n".into());
+
+        let result = land(&r, &r, &change());
+        assert!(!matches!(&result, Ok(Outcome::Merged { .. })), "{result:?}");
+        assert!(!r.log().iter().any(|entry| entry == "merge #3"));
+    }
+
+    #[test]
+    fn refuses_a_fallback_that_changes_during_check_verification() {
+        let r = waiting(Checks::Passed);
+        r.move_head_on_checks.set(true);
+
+        let result = land(&r, &r, &change());
+        assert!(!matches!(&result, Ok(Outcome::Merged { .. })), "{result:?}");
+        assert!(!r.log().iter().any(|entry| entry == "merge #3"));
     }
 
     #[test]
