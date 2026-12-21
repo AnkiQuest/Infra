@@ -8,11 +8,11 @@
   ...
 }: {
   import = lib.concatLists (lib.mapAttrsToList (type: resources:
-    map (name: let
-      to = "${type}.${name}";
-    in {
-      inherit to;
-      id = "\${var.import_ids[\"${to}\"]}";
-    }) (lib.attrNames resources))
-  config.resource);
+      map (name: let
+        to = "${type}.${name}";
+      in {
+        inherit to;
+        id = "\${var.import_ids[\"${to}\"]}";
+      }) (lib.attrNames resources))
+    config.resource);
 }
