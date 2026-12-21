@@ -13,6 +13,7 @@ const PUBLISH = path.join(root, '.github', 'actions', 'nightly-release', 'publis
 const FAKE = path.join(root, 'tests', 'fake-gh.ts');
 const OLD = 'a'.repeat(40);
 const NEW = 'b'.repeat(40);
+const MARKER = '<!-- ankiquest-nightly-tag: nightly -->';
 
 type Release = {id: number; tag_name: string; name: string; body: string; draft: boolean; prerelease: boolean; assets: string[]};
 type Fault = {match: string; times: number; after?: boolean};
@@ -68,7 +69,7 @@ function current(state: State) {
   const [release] = state.releases;
   assert.deepEqual(
     {tag: state.tags.nightly, tag_name: release.tag_name, name: release.name, body: release.body, draft: release.draft, prerelease: release.prerelease},
-    {tag: NEW, tag_name: 'nightly', name: 'Test nightly', body: `Built from ${NEW}.`, draft: false, prerelease: true},
+    {tag: NEW, tag_name: 'nightly', name: 'Test nightly', body: `Built from ${NEW}.\n\n${MARKER}`, draft: false, prerelease: true},
   );
   assert.deepEqual([...release.assets].sort(), ['a.apk', 'nightly.json']);
 }
@@ -93,7 +94,7 @@ test('retries API calls that fail with 5xx', () => {
     faults: [
       {match: 'releases?per_page', times: 2},
       {match: '-X DELETE', times: 1},
-      {match: '-X PATCH', times: 1, after: true},
+      {match: '-f tag_name=nightly -f target_commitish=', times: 1, after: true},
       {match: 'release upload', times: 2},
       {match: 'delete-asset', times: 1},
     ],
@@ -109,10 +110,10 @@ test('a create that timed out after it took effect makes no second release', () 
   current(run.state);
 });
 
-test('picks up the untagged draft a failed run left behind', () => {
+test('picks up only a marked untagged draft a failed run left behind', () => {
   const left = published(['a.apk']);
   left.tags = {};
-  left.releases![0] = {...left.releases![0], tag_name: 'untagged-1', draft: true};
+  left.releases![0] = {...left.releases![0], tag_name: 'untagged-1', draft: true, body: `old\n\n${MARKER}`};
   const run = publish(left);
   assert.equal(run.status, 0, run.stderr);
   current(run.state);
@@ -138,4 +139,61 @@ test('a rerun at the same commit keeps the tag', () => {
 test('fails once the retries are used up', () => {
   const run = publish({...published(['a.apk']), faults: [{match: 'release upload', times: 4}]});
   assert.notEqual(run.status, 0);
+});
+
+test('prefers the exact nightly tag over a newer unrelated prerelease draft', () => {
+  const start = published(['a.apk', 'old.apk']);
+  const unrelated: Release = {
+    id: 2, tag_name: 'untagged-2', name: 'Another prerelease',
+    body: 'Do not publish this draft.', draft: true, prerelease: true,
+    assets: ['unrelated.zip'],
+  };
+  const run = publish({...start, releases: [...start.releases!, unrelated], next: 3});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.state.releases.find(r => r.id === unrelated.id), unrelated);
+  const own = run.state.releases.filter(r => r.id === 1);
+  current({...run.state, releases: own});
+});
+
+test('does not repurpose an unrelated untagged prerelease when the nightly is absent', () => {
+  const unrelated: Release = {
+    id: 1, tag_name: 'untagged-1', name: 'Another prerelease',
+    body: 'Do not publish this draft.', draft: true, prerelease: true,
+    assets: ['unrelated.zip'],
+  };
+  const run = publish({releases: [unrelated], next: 2});
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(run.state.releases.find(r => r.id === unrelated.id), unrelated);
+  const own = run.state.releases.filter(r => r.id !== unrelated.id);
+  current({...run.state, releases: own});
+});
+
+test('does not delete a legacy nightly tag until its identity is marked', () => {
+  const start = published(['a.apk']);
+  const run = publish({...start, faults: [{match: 'releases/1 -f body=', times: 4}]});
+  assert.notEqual(run.status, 0);
+  assert.deepEqual(run.state.releases, start.releases);
+  assert.deepEqual(run.state.tags, start.tags);
+  assert.ok(!run.state.calls.some(c => c.includes('-X DELETE')));
+});
+
+test('does not create another release when listing fails', () => {
+  const start = published(['a.apk']);
+  const run = publish({...start, faults: [{match: 'releases?per_page', times: 4}]});
+  assert.notEqual(run.status, 0);
+  assert.deepEqual(run.state.releases, start.releases);
+  assert.deepEqual(run.state.tags, start.tags);
+  assert.ok(!run.state.calls.some(c => c.includes('api repos/AnkiQuest/Test/releases -f')));
+});
+
+test('refuses ambiguous marked recovery drafts without mutating either', () => {
+  const drafts: Release[] = [1, 2].map(id => ({
+    id, tag_name: 'untagged-' + id, name: 'Interrupted nightly',
+    body: 'old\n\n' + MARKER, draft: true, prerelease: true, assets: ['a.apk'],
+  }));
+  const run = publish({releases: drafts, next: 3});
+  assert.notEqual(run.status, 0);
+  assert.deepEqual(run.state.releases, drafts);
+  assert.deepEqual(run.state.tags, {});
+  assert.ok(!run.state.calls.some(c => /-X PATCH|-X DELETE|release upload|delete-asset/.test(c)));
 });

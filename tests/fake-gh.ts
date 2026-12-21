@@ -90,7 +90,7 @@ function run(): [number, unknown?] {
       return [422];
     }
     state.tags[tag] ??= f.target_commitish as string;
-    const release = {id: state.next++, tag_name: tag, name: f.name as string, body: '', draft: false, prerelease: f.prerelease as boolean, assets: []};
+    const release = {id: state.next++, tag_name: tag, name: f.name as string, body: String(f.body ?? ''), draft: false, prerelease: f.prerelease as boolean, assets: []};
     state.releases.push(release);
     return [201, release];
   }
@@ -105,9 +105,14 @@ function run(): [number, unknown?] {
       return [404];
     }
     const f = fields();
-    Object.assign(r, {tag_name: f.tag_name, name: f.name, body: f.body, draft: f.draft, prerelease: f.prerelease});
-    if (!r.draft) {
-      state.tags[r.tag_name] ??= f.target_commitish as string;
+    // PATCH only updates fields actually sent, including a body-only mark.
+    for (const key of ['tag_name', 'name', 'body', 'draft', 'prerelease'] as const) {
+      if (key in f) {
+        Object.assign(r, {[key]: f[key]});
+      }
+    }
+    if (!r.draft && typeof f.target_commitish === 'string') {
+      state.tags[r.tag_name] ??= f.target_commitish;
     }
     return [200, r];
   }
