@@ -18,29 +18,40 @@ type Fixture = {
   metadata?: Record<string, string[]>;
   poms?: Record<string, string[]>;
   fallback?: boolean;
+  unverified?: Record<string, number>;
 };
 
-function curlStub({metadata = {}, poms = {}, fallback = false}: Fixture) {
-  const base = fallback
-    ? 'https://repo.maven.apache.org/maven2/org/ankiquest'
-    : 'https://repo1.maven.org/maven2/org/ankiquest';
-  const responses: string[] = [];
+function curlStub({metadata = {}, poms = {}, fallback = false, unverified = {}}: Fixture) {
+  const primary = 'https://repo1.maven.org/maven2/org/ankiquest';
+  const base = fallback ? 'https://repo.maven.apache.org/maven2/org/ankiquest' : primary;
+  // curl -f accepts redirects and other 2xx responses. Simulate that
+  // behaviour at the first endpoint before matching successful requests.
+  const responses: string[] = Object.entries(unverified).map(([path, status]) =>
+    `  '${primary}/${path}') status=${status} ;;`,
+  );
   for (const [artifact, versions] of Object.entries(metadata)) {
     const xml = versions.map(version => `<version>${version}</version>`).join('\n');
-    responses.push(`  '${base}/${artifact}/maven-metadata.xml') printf '%s\\n' '${xml}' ;;`);
+    responses.push(`  '${base}/${artifact}/maven-metadata.xml') printf '%s\\n' '${xml}'; status=200 ;;`);
   }
   for (const [version, artifacts] of Object.entries(poms)) {
     for (const artifact of artifacts) {
-      responses.push(`  '${base}/${artifact}/${version}/${artifact}-${version}.pom') exit 0 ;;`);
+      responses.push(`  '${base}/${artifact}/${version}/${artifact}-${version}.pom') status=200 ;;`);
     }
   }
   return `#!/usr/bin/env bash
 set -eu
 url="\${@: -1}"
+write_status=no
+for arg in "$@"; do
+  case "$arg" in
+    --write-out) write_status=yes ;;
+  esac
+done
 case "$url" in
 ${responses.join('\n')}
   *) exit 22 ;;
 esac
+if [ "$write_status" = yes ]; then printf '\\n%s' "$status"; fi
 `;
 }
 
@@ -101,6 +112,47 @@ test('accepts a complete current-coordinate release on the first endpoint', t =>
   const latest = run('latest');
   assert.equal(latest.status, 0);
   assert.equal(latest.stdout.trim(), '3.0.0');
+  assert.equal(run('wait', '3.0.0').status, 0);
+});
+
+function pomPath(artifact: string, version: string) {
+  return `${artifact}/${version}/${artifact}-${version}.pom`;
+}
+
+for (const [artifact, status] of [[ANDROID, 301], [CORE, 302], [TESTING, 307], [TESTING, 204]] as const) {
+  test(`wait rejects an unverified ${artifact} POM (HTTP ${status})`, t => {
+    const run = backend(t, {
+      poms: {'3.0.0': complete.filter(name => name !== artifact)},
+      unverified: {[pomPath(artifact, '3.0.0')]: status},
+    });
+    assert.equal(run('wait', '3.0.0').status, 1);
+  });
+}
+
+test('latest skips a newer version with a redirected testing POM', t => {
+  const run = backend(t, {
+    metadata: {[ANDROID]: ['3.0.0', '2.0.0']},
+    poms: {'2.0.0': complete, '3.0.0': partial},
+    unverified: {[pomPath(TESTING, '3.0.0')]: 302},
+  });
+  const result = run('latest');
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.trim(), '2.0.0');
+});
+
+test('both listing and POM checks fall back after redirects', t => {
+  const run = backend(t, {
+    metadata: {[ANDROID]: ['3.0.0']},
+    poms: {'3.0.0': complete},
+    fallback: true,
+    unverified: {
+      [`${ANDROID}/maven-metadata.xml`]: 302,
+      ...Object.fromEntries(complete.map(artifact => [pomPath(artifact, '3.0.0'), 301])),
+    },
+  });
+  const result = run('latest');
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.trim(), '3.0.0');
   assert.equal(run('wait', '3.0.0').status, 0);
 });
 
