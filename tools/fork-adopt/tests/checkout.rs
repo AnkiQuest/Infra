@@ -204,7 +204,10 @@ fn generated_parent_does_not_follow_symlink() {
     fs::create_dir(s.source.join(".github")).unwrap();
     symlink(&outside, s.source.join(".github/workflows")).unwrap();
     git(&s.source, &["add", ".github"]);
-    git(&s.source, &["commit", "-q", "-m", "upstream: link workflows"]);
+    git(
+        &s.source,
+        &["commit", "-q", "-m", "upstream: link workflows"],
+    );
     s.clone();
     let before = s.snapshot();
     let out = s.adopt();
@@ -228,7 +231,13 @@ fn clean_fresh_clone_is_prepared() {
     assert_eq!(git(&s.clone, &["status", "--porcelain"]), "");
     let files = git(
         &s.clone,
-        &["diff", "--name-only", "--no-renames", "origin/master", "HEAD"],
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "origin/master",
+            "HEAD",
+        ],
     );
     assert_eq!(
         files,
