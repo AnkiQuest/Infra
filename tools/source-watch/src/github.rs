@@ -32,6 +32,7 @@ pub enum DraftState {
 
 #[derive(Debug, Clone)]
 pub struct DraftPull {
+    pub base: String,
     pub url: String,
     pub head: String,
     pub state: DraftState,
@@ -280,12 +281,23 @@ impl GitHub for Gh {
 
     fn previous_pull(&self, repo: &str, branch: &str) -> Result<Option<DraftPull>, String> {
         #[derive(Deserialize)]
+        struct Repository {
+            full_name: String,
+        }
+        #[derive(Deserialize)]
+        struct Base {
+            r#ref: String,
+        }
+        #[derive(Deserialize)]
         struct Revision {
             sha: String,
+            r#ref: String,
+            repo: Repository,
         }
         #[derive(Deserialize)]
         struct Prior {
             html_url: String,
+            base: Base,
             head: Revision,
             state: String,
             merged_at: Option<String>,
@@ -299,6 +311,11 @@ impl GitHub for Gh {
             return Ok(None);
         }
         let prior: Prior = serde_json::from_str(&response).map_err(|e| format!("{path}: {e}"))?;
+        let same_repo = prior.head.repo.full_name.eq_ignore_ascii_case(repo);
+        if prior.head.r#ref != branch || !same_repo {
+            let url = prior.html_url;
+            return Err(format!("unexpected pull request source for {url}"));
+        }
         let state = match (prior.state.as_str(), prior.merged_at) {
             ("open", None) => DraftState::Open,
             ("closed", Some(_)) => DraftState::Merged,
@@ -306,6 +323,7 @@ impl GitHub for Gh {
             _ => return Err(format!("invalid pull request state for {}", prior.html_url)),
         };
         Ok(Some(DraftPull {
+            base: prior.base.r#ref,
             url: prior.html_url,
             head: prior.head.sha,
             state,
@@ -488,6 +506,10 @@ impl crate::land::Pulls for Gh {
 
     fn open_pull(&self, repo: &str, branch: &str) -> Result<Option<Pull>, String> {
         GitHub::open_pull(self, repo, branch)
+    }
+
+    fn previous_pull(&self, repo: &str, branch: &str) -> Result<Option<DraftPull>, String> {
+        GitHub::previous_pull(self, repo, branch)
     }
 
     fn create_pull(&self, repo: &str, pull: &NewPull) -> Result<Pull, String> {

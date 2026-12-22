@@ -7,19 +7,46 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use crate::github::{DraftPull, DraftState};
 use crate::history_review::{self, HistoryProposal, Revision};
 use crate::source_port::{self, Proposal};
 use crate::watched::{Apply, Entry};
 
-/// Whether the push adds to a branch or starts it again.
+/// The evidence for advancing a branch. All pushes are fast-forwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Push {
     /// The open pull request's branch: the commit goes on top.
     Update,
-    /// No open pull request: a branch left from an old one is deleted first.
+    /// A new proposal. Any existing tip must already be in the base.
     Replace,
+    /// The latest pull request merged this exact tip, possibly by squash.
+    Merged(String),
     /// A separately prepared source history. Push this exact commit with its index untouched.
     Source(String),
+}
+
+impl Push {
+    pub(crate) fn proposal(base: &str, prior: Option<DraftPull>) -> Result<Self, String> {
+        let Some(prior) = prior else {
+            return Ok(Self::Replace);
+        };
+        let url = prior.url;
+        if prior.base != base {
+            return Err(format!(
+                "{url} targets a different branch, leaving it alone"
+            ));
+        }
+        match prior.state {
+            DraftState::Closed => Err(format!("{url} was closed without merging, reopen it")),
+            DraftState::Open => Err(format!("{url} is now open, retry the job")),
+            DraftState::Merged => {
+                if !source_port::revision(&prior.head) {
+                    return Err(format!("invalid merged revision for {url}"));
+                }
+                Ok(Self::Merged(prior.head))
+            }
+        }
+    }
 }
 
 pub trait Workspace {
@@ -317,6 +344,83 @@ impl Checkout {
         Ok(path)
     }
 
+    // A branch without an open PR can still contain unreviewed changes.
+    // Only the exact head of a merged PR can supply missing squash ancestry.
+    fn predecessor(
+        &self,
+        branch: &str,
+        base: &str,
+        proposal: &Push,
+    ) -> Result<Option<String>, String> {
+        if matches!(proposal, Push::Update) {
+            return Ok(None);
+        }
+        let Some(tip) = self.source_head(branch)? else {
+            return Ok(None);
+        };
+        let held = || format!("keeping {branch} at {tip}, check its unmerged work");
+        let moved = matches!(proposal, Push::Merged(sha) if sha != &tip);
+        if !source_port::revision(&tip) || moved {
+            return Err(held());
+        }
+
+        let git = Git::new(&self.dir, Role::Target);
+        let ancestry = git.output(&["merge-base", "--is-ancestor", &tip, base], None)?;
+        if ancestry.status.success() {
+            return Ok(None);
+        }
+        if !matches!(proposal, Push::Merged(_)) {
+            return Err(held());
+        }
+
+        // Sparse clones may have only the latest base commit.
+        if !git
+            .output(&["cat-file", "-e", &tip], None)?
+            .status
+            .success()
+        {
+            self.git(&["fetch", "--no-tags", "--depth=1", "origin", &tip])?;
+        }
+        Ok(Some(tip))
+    }
+
+    fn publish(&self, branch: &str, prior: Option<String>) -> Result<(), String> {
+        let head = if let Some(tip) = prior {
+            let git = Git::new(&self.dir, Role::Target);
+            let tree = git.value(&["rev-parse", "HEAD^{tree}"])?;
+            let date = git.value(&["show", "-s", "--format=%cI", "HEAD"])?;
+            git.commit_tree(
+                &tree,
+                &["HEAD".into(), tip],
+                "chore(sync): retain the previous merged proposal\n",
+                None,
+                &date,
+            )?
+        } else {
+            "HEAD".into()
+        };
+
+        // A competing independent commit makes the push fail. Never retry
+        // a rejected push against a different tip.
+        let refspec = format!("{head}:refs/heads/{branch}");
+        self.git(&["push", "-q", "origin", &refspec])
+    }
+
+    /// The sync and backend jobs already made their own commit.
+    pub(crate) fn propose(
+        &self,
+        base: &str,
+        branch: &str,
+        prior: Option<DraftPull>,
+    ) -> Result<(), String> {
+        if base == branch {
+            return Err("a proposal cannot target its own base".into());
+        }
+        let push = Push::proposal(base, prior)?;
+        let prior = self.predecessor(branch, &format!("refs/heads/{base}"), &push)?;
+        self.publish(branch, prior)
+    }
+
     /// Whether the work tree differs from HEAD.
     fn changed(&self) -> Result<bool, String> {
         Ok(!Git::new(&self.dir, Role::Target)
@@ -453,6 +557,7 @@ impl Workspace for Checkout {
                 &format!("{sha}:refs/heads/{branch}"),
             ]);
         }
+        let prior = self.predecessor(branch, "HEAD", &push)?;
         let name = format!("user.name={NAME}");
         let email = format!("user.email={EMAIL}");
         let commit = ["-c", &name, "-c", &email, "commit", "-q", "-m", message];
@@ -462,11 +567,235 @@ impl Workspace for Checkout {
             self.git(&commit)?;
         }
 
-        // Like the sync job: a stale branch is deleted, never force-pushed
-        if push == Push::Replace {
-            let _ = self.git(&["push", "-q", "origin", "--delete", branch]);
+        self.publish(branch, prior)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FALLBACK: &str = "agents-sync";
+
+    /// The real Workspace, with a bare local remote. No GitHub writes.
+    struct Fixture {
+        root: PathBuf,
+        remote: PathBuf,
+        checkout: Checkout,
+    }
+
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let root = std::env::temp_dir()
+                .join(format!("source-watch-branch-{}-{name}", std::process::id()));
+            let remote = root.join("remote.git");
+            let work = root.join("work");
+            for dir in [&remote, &work] {
+                fs::create_dir_all(dir).unwrap();
+            }
+            Git::new(&remote, Role::Target)
+                .bytes(&["init", "-q", "--bare", "-b", "master"], None)
+                .unwrap();
+            let git = Git::new(&work, Role::Target);
+            git.bytes(&["init", "-q", "-b", "master"], None).unwrap();
+            git.bytes(&["remote", "add", "origin", remote.to_str().unwrap()], None)
+                .unwrap();
+
+            let checkout = Checkout::new(work);
+            checkout.write("AGENTS.md", "old rules\n").unwrap();
+            checkout.push("master", "base", Push::Update).unwrap();
+            Self {
+                root,
+                remote,
+                checkout,
+            }
         }
-        let refspec = format!("HEAD:refs/heads/{branch}");
-        self.git(&["push", "-q", "origin", &refspec])
+
+        fn git(&self, args: &[&str]) {
+            self.checkout.git(args).unwrap();
+        }
+
+        fn head(&self, branch: &str) -> String {
+            Git::new(&self.remote, Role::Target)
+                .value(&["rev-parse", &format!("refs/heads/{branch}")])
+                .unwrap()
+        }
+
+        /// A fallback branch with a real published update.
+        fn publish(&self) {
+            self.git(&["checkout", "-q", "-b", FALLBACK]);
+            self.checkout.write("AGENTS.md", "old proposal\n").unwrap();
+            self.checkout
+                .push(FALLBACK, "proposal", Push::Update)
+                .unwrap();
+            self.git(&["checkout", "-q", "master"]);
+        }
+
+        fn accept(&self) {
+            self.git(&["merge", "-q", "--ff-only", FALLBACK]);
+            self.checkout
+                .push("master", "accepted", Push::Update)
+                .unwrap();
+        }
+
+        fn replace(&self) -> Result<(), String> {
+            self.checkout.write("AGENTS.md", "new rules\n").unwrap();
+            self.checkout.push(FALLBACK, "new proposal", Push::Replace)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn previous(head: String, state: DraftState) -> DraftPull {
+        DraftPull {
+            base: "master".into(),
+            url: "prior".into(),
+            head,
+            state,
+        }
+    }
+
+    #[test]
+    fn closed_work_stays_held() {
+        let f = Fixture::new("closed");
+        for branch in ["sync/owner/repo", "backend-bump"] {
+            let prior = previous(f.head("master"), DraftState::Closed);
+            let result = f.checkout.propose("master", branch, Some(prior));
+            assert!(result.unwrap_err().contains("closed without merging"));
+            assert_eq!(f.checkout.source_head(branch).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn only_a_matching_merge_can_restart() {
+        let f = Fixture::new("prior");
+        f.publish();
+        let original = f.head(FALLBACK);
+        let mut wrong_base = previous(original.clone(), DraftState::Merged);
+        wrong_base.base = "other".into();
+        for prior in [
+            wrong_base,
+            previous(original.clone(), DraftState::Open),
+            previous(f.head("master"), DraftState::Merged),
+        ] {
+            let result = f.checkout.propose("master", FALLBACK, Some(prior));
+            assert!(result.is_err());
+            assert_eq!(f.head(FALLBACK), original);
+        }
+    }
+
+    #[test]
+    fn squash_restart_keeps_both_tips() {
+        let f = Fixture::new("squash");
+        f.publish();
+        let old = f.head(FALLBACK);
+        f.git(&["merge", "-q", "--squash", FALLBACK]);
+        f.checkout.push("master", "squash", Push::Update).unwrap();
+        let base = f.head("master");
+        assert_ne!(base, old);
+
+        // A squash leaves a different commit on the default branch.
+        f.git(&["checkout", "-q", "-b", "next"]);
+        f.checkout.write("new.txt", "next\n").unwrap();
+        f.checkout.push("next", "next", Push::Update).unwrap();
+        let prior = previous(old.clone(), DraftState::Merged);
+        f.checkout.propose("master", FALLBACK, Some(prior)).unwrap();
+
+        let remote = Git::new(&f.remote, Role::Target);
+        let rev = |name| remote.value(&["rev-parse", name]).unwrap();
+        assert_eq!(rev("agents-sync^1"), f.head("next"));
+        assert_eq!(rev("agents-sync^2"), old);
+        assert_eq!(rev("agents-sync^{tree}"), rev("next^{tree}"));
+        assert_eq!(f.head("master"), base);
+    }
+
+    #[test]
+    fn concurrent_push_wins() {
+        let f = Fixture::new("competing");
+        f.publish();
+        f.accept();
+        let work = &f.checkout;
+        let prior = work.predecessor(FALLBACK, "HEAD", &Push::Replace).unwrap();
+
+        f.git(&["checkout", "-q", FALLBACK]);
+        work.write("review.txt", "late\n").unwrap();
+        work.push(FALLBACK, "late", Push::Update).unwrap();
+        let late = f.head(FALLBACK);
+
+        f.git(&["checkout", "-q", "master"]);
+        work.write("candidate.txt", "candidate\n").unwrap();
+        work.push("candidate", "candidate", Push::Update).unwrap();
+        assert!(work.publish(FALLBACK, prior).is_err());
+        assert_eq!(f.head(FALLBACK), late);
+    }
+
+    #[test]
+    fn replace_preserves_unmerged_work() {
+        let f = Fixture::new("unmerged");
+        f.publish();
+        let original = f.head(FALLBACK);
+
+        let result = f.replace();
+        assert_eq!(
+            f.head(FALLBACK),
+            original,
+            "no open pull request does not justify deleting unmerged commits"
+        );
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn replace_preserves_a_newer_ref() {
+        let f = Fixture::new("newer-ref");
+        f.publish();
+        f.accept();
+        let observed = f.head(FALLBACK);
+
+        // A new update arrives after the earlier merged ref was observed.
+        f.git(&["checkout", "-q", FALLBACK]);
+        f.checkout.write("review.txt", "unmerged work\n").unwrap();
+        f.checkout
+            .push(FALLBACK, "reviewer's changes", Push::Update)
+            .unwrap();
+        let newer = f.head(FALLBACK);
+        assert_ne!(observed, newer);
+        f.git(&["checkout", "-q", "master"]);
+
+        let result = f.replace();
+        assert_eq!(f.head(FALLBACK), newer);
+        assert!(result.is_err(), "{result:?}");
+    }
+
+    #[test]
+    fn replace_advances_an_already_merged_ref() {
+        let f = Fixture::new("merged");
+        f.publish();
+        f.accept();
+        let accepted = f.head(FALLBACK);
+
+        f.replace().unwrap();
+        assert_ne!(f.head(FALLBACK), accepted);
+        assert_eq!(
+            f.head(FALLBACK),
+            Git::new(&f.checkout.dir, Role::Target)
+                .value(&["rev-parse", "HEAD"])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn replace_creates_a_missing_ref() {
+        let f = Fixture::new("missing");
+        f.replace().unwrap();
+        assert_eq!(
+            f.head(FALLBACK),
+            Git::new(&f.checkout.dir, Role::Target)
+                .value(&["rev-parse", "HEAD"])
+                .unwrap()
+        );
     }
 }
