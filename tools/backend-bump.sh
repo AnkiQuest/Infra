@@ -14,7 +14,8 @@ set -euo pipefail
 export LC_ALL=C
 
 REPO=AnkiQuest/Anki-Android-Backend
-MODULES=(ankiquest-android-backend-testing ankiquest-backend-android ankiquest-backend-core)
+# Each module and its main file's extension
+MODULES=(ankiquest-android-backend-testing:jar ankiquest-backend-android:aar ankiquest-backend-core:jar)
 
 case "${1:-}" in
   latest)
@@ -46,17 +47,24 @@ case "${1:-}" in
     gh release download "v$version" --repo "$REPO" --dir "$release"
     components=$release/components
     (cd "$release" && sha256sum --check --strict --quiet SHA256SUMS)
-    for module in "${MODULES[@]}"; do
+    for entry in "${MODULES[@]}"; do
+      module=${entry%:*}
       echo "      <component group=\"org.ankiquest\" name=\"$module\" version=\"$version\">"
-      # Gradle reads the .module file, never the .pom; the IDE also downloads
-      # the sources and Javadoc
-      for path in "$release/$module-$version"*; do
-        case "$path" in *.pom) continue ;; esac
+      for suffix in -javadoc.jar -sources.jar ".${entry#*:}" .module .pom; do
+        name=$module-$version$suffix
+        # sha256sum passes a file that SHA256SUMS does not list
+        if ! [ -f "$release/$name" ] || ! grep -Eq "^[0-9a-f]{64} [ *]${name//./\\.}\$" "$release/SHA256SUMS"; then
+          echo "::error::release v$version or its SHA256SUMS has no $name" >&2
+          exit 1
+        fi
+        # Gradle reads the .module file, never the .pom; the IDE also downloads
+        # the sources and Javadoc
+        if [ "$suffix" = .pom ]; then continue; fi
         # Only what the release workflow built from master
-        gh attestation verify "$path" --repo "$REPO" \
+        gh attestation verify "$release/$name" --repo "$REPO" \
           --signer-workflow "$REPO/.github/workflows/build-release.yml" --source-ref refs/heads/master >&2
-        sum=$(sha256sum < "$path")
-        echo "         <artifact name=\"${path##*/}\">"
+        sum=$(sha256sum < "$release/$name")
+        echo "         <artifact name=\"$name\">"
         echo "            <sha256 value=\"${sum%% *}\"/>"
         echo "         </artifact>"
       done
