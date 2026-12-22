@@ -16,7 +16,7 @@ const FILES = [
 ] as const;
 
 // gh with canned answers: VERSIONS is what its --jq prints, ASSETS the release's
-// files, and UNATTESTED an asset whose attestation does not verify.
+// files, LOST one that is gone although SHA256SUMS lists it, and UNATTESTED an asset whose attestation does not verify.
 const ghStub = `#!/usr/bin/env bash
 set -eu
 case "$1 $2" in
@@ -25,7 +25,10 @@ case "$1 $2" in
     printf '%s\\n' $VERSIONS ;;
   'release download')
     [ "$3 $4 $5 $6" = "v${VERSION} --repo AnkiQuest/Anki-Android-Backend --dir" ]
-    for name in $ASSETS; do printf '%s' "$name" > "$7/$name"; done ;;
+    cd "$7"
+    for name in $ASSETS; do printf '%s' "$name" > "$name"; done
+    sha256sum * > SHA256SUMS
+    [ -z "$LOST" ] || rm "$LOST" ;;
   'attestation verify')
     [[ "$*" = *' --repo AnkiQuest/Anki-Android-Backend --signer-workflow AnkiQuest/Anki-Android-Backend/.github/workflows/build-release.yml --source-ref refs/heads/master' ]]
     [ "\${3##*/}" != "$UNATTESTED" ] ;;
@@ -49,10 +52,11 @@ const METADATA = `<verification-metadata>
 `;
 
 const names = FILES.flatMap(([module, extension]) =>
-  [extension, 'module'].map(suffix => `${module}-${VERSION}.${suffix}`),
+  ['-sources.jar', `.${extension}`, '.module'].map(suffix => `${module}-${VERSION}${suffix}`),
 );
+const poms = FILES.map(([module]) => `${module}-${VERSION}.pom`);
 
-function backend(t: TestContext, {versions = '', files = names, unattested = '', toml = TOML, metadata = METADATA} = {}) {
+function backend(t: TestContext, {versions = '', files = [...names, ...poms], lost = '', unattested = '', toml = TOML, metadata = METADATA} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'backend-bump-'));
   t.after(() => rmSync(dir, {recursive: true}));
   mkdirSync(join(dir, 'gradle'));
@@ -70,7 +74,7 @@ function backend(t: TestContext, {versions = '', files = names, unattested = '',
   ].join('\n');
   const run = (...args: string[]) => {
     const result = spawnSync('bash', ['-c', shell, 'backend-bump', dir, ...args], {
-      env: {...process.env, VERSIONS: versions, ASSETS: files.join(' '), UNATTESTED: unattested},
+      env: {...process.env, VERSIONS: versions, ASSETS: files.join(' '), LOST: lost, UNATTESTED: unattested},
       encoding: 'utf8',
     });
     assert.ifError(result.error);
@@ -113,7 +117,8 @@ test('bump writes the version and the hash of every file', t => {
 });
 
 for (const [problem, fixture] of [
-  ['a file is missing', {files: names.slice(1)}],
+  ['a module is missing', {files: names.slice(3)}],
+  ['a listed file is missing', {lost: names[0]}],
   ['a file is not attested', {unattested: names[3]}],
   ['the toml has no ankiBackend line', {toml: '[versions]\n'}],
   ['the metadata has no components', {metadata: '<verification-metadata/>\n'}],

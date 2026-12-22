@@ -10,10 +10,11 @@
 #
 # Needs gh, signed in.
 set -euo pipefail
+# The same file order on every machine
+export LC_ALL=C
 
 REPO=AnkiQuest/Anki-Android-Backend
-# What the app downloads of a release, in the order Gradle lists it
-FILES=(ankiquest-android-backend-testing:jar ankiquest-backend-android:aar ankiquest-backend-core:jar)
+MODULES=(ankiquest-android-backend-testing ankiquest-backend-android ankiquest-backend-core)
 
 case "${1:-}" in
   latest)
@@ -44,16 +45,18 @@ case "${1:-}" in
     trap 'rm -rf "$release"' EXIT
     gh release download "v$version" --repo "$REPO" --dir "$release"
     components=$release/components
-    for file in "${FILES[@]}"; do
-      module=${file%:*}
+    (cd "$release" && sha256sum --check --strict --quiet SHA256SUMS)
+    for module in "${MODULES[@]}"; do
       echo "      <component group=\"org.ankiquest\" name=\"$module\" version=\"$version\">"
-      for extension in "${file#*:}" module; do
-        name=$module-$version.$extension
+      # Gradle reads the .module file, never the .pom; the IDE also downloads
+      # the sources and Javadoc
+      for path in "$release/$module-$version"*; do
+        case "$path" in *.pom) continue ;; esac
         # Only what the release workflow built from master
-        gh attestation verify "$release/$name" --repo "$REPO" \
+        gh attestation verify "$path" --repo "$REPO" \
           --signer-workflow "$REPO/.github/workflows/build-release.yml" --source-ref refs/heads/master >&2
-        sum=$(sha256sum < "$release/$name")
-        echo "         <artifact name=\"$name\">"
+        sum=$(sha256sum < "$path")
+        echo "         <artifact name=\"${path##*/}\">"
         echo "            <sha256 value=\"${sum%% *}\"/>"
         echo "         </artifact>"
       done
