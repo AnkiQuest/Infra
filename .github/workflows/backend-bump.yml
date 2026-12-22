@@ -92,7 +92,6 @@ jobs:
           git -C app sparse-checkout set --no-cone /gradle/libs.versions.toml
 
       - name: Build the proposal check
-        if: steps.find.outputs.version != ''
         run: |
           cargo build -q --locked --release --manifest-path tools/source-watch/Cargo.toml
           echo "$PWD/tools/source-watch/target/release" >> "$GITHUB_PATH"
