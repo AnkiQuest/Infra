@@ -2,201 +2,127 @@
 
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, rmdirSync, unlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test, type TestContext} from 'node:test';
 
-const ANDROID = 'ankiquest-backend-android';
-const CORE = 'ankiquest-backend-core';
-const TESTING = 'ankiquest-android-backend-testing';
-const LEGACY_ANDROID = 'anki-backend-android';
-const LEGACY_CORE = 'anki-backend-core';
-const LEGACY_TESTING = 'anki-android-backend-testing';
+const VERSION = '0.1.77-anki26.11-ankiquest.13';
+const FILES = [
+  ['ankiquest-android-backend-testing', 'jar'],
+  ['ankiquest-backend-android', 'aar'],
+  ['ankiquest-backend-core', 'jar'],
+] as const;
 
-type Fixture = {
-  metadata?: Record<string, string[]>;
-  poms?: Record<string, string[]>;
-  fallback?: boolean;
-  unverified?: Record<string, number>;
-};
-
-function curlStub({metadata = {}, poms = {}, fallback = false, unverified = {}}: Fixture) {
-  const primary = 'https://repo1.maven.org/maven2/org/ankiquest';
-  const base = fallback ? 'https://repo.maven.apache.org/maven2/org/ankiquest' : primary;
-  // curl -f accepts redirects and other 2xx responses. Simulate that
-  // behaviour at the first endpoint before matching successful requests.
-  const responses: string[] = Object.entries(unverified).map(([path, status]) =>
-    `  '${primary}/${path}') status=${status} ;;`,
-  );
-  for (const [artifact, versions] of Object.entries(metadata)) {
-    const xml = versions.map(version => `<version>${version}</version>`).join('\n');
-    responses.push(`  '${base}/${artifact}/maven-metadata.xml') printf '%s\\n' '${xml}'; status=200 ;;`);
-  }
-  for (const [version, artifacts] of Object.entries(poms)) {
-    for (const artifact of artifacts) {
-      responses.push(`  '${base}/${artifact}/${version}/${artifact}-${version}.pom') status=200 ;;`);
-    }
-  }
-  return `#!/usr/bin/env bash
+// gh with canned answers: VERSIONS is what its --jq prints, ASSETS the release's
+// files, and UNATTESTED an asset whose attestation does not verify.
+const ghStub = `#!/usr/bin/env bash
 set -eu
-url="\${@: -1}"
-write_status=no
-for arg in "$@"; do
-  case "$arg" in
-    --write-out) write_status=yes ;;
-  esac
-done
-case "$url" in
-${responses.join('\n')}
-  *) exit 22 ;;
+case "$1 $2" in
+  'api --paginate')
+    [ "$VERSIONS" != unavailable ] || exit 1
+    printf '%s\\n' $VERSIONS ;;
+  'release download')
+    [ "$3 $4 $5 $6" = "v${VERSION} --repo AnkiQuest/Anki-Android-Backend --dir" ]
+    for name in $ASSETS; do printf '%s' "$name" > "$7/$name"; done ;;
+  'attestation verify')
+    [[ "$*" = *' --repo AnkiQuest/Anki-Android-Backend --signer-workflow AnkiQuest/Anki-Android-Backend/.github/workflows/build-release.yml --source-ref refs/heads/master' ]]
+    [ "\${3##*/}" != "$UNATTESTED" ] ;;
+  *) exit 99 ;;
 esac
-if [ "$write_status" = yes ]; then printf '\\n%s' "$status"; fi
 `;
-}
 
-function backend(t: TestContext, fixture: Fixture) {
+const TOML = `[versions]
+ankiBackend = '0.1.77-anki26.09.4-ankiquest.12' # Also update expectedPolicy
+autoService = "1.1.1"
+`;
+const METADATA = `<verification-metadata>
+   <configuration>
+      <verify-metadata>true</verify-metadata>
+   </configuration>
+   <components>
+      <component group="org.ankiquest" name="ankiquest-backend-core" version="old">
+      </component>
+   </components>
+</verification-metadata>
+`;
+
+const names = FILES.flatMap(([module, extension]) =>
+  [extension, 'module'].map(suffix => `${module}-${VERSION}.${suffix}`),
+);
+
+function backend(t: TestContext, {versions = '', files = names, unattested = '', toml = TOML, metadata = METADATA} = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'backend-bump-'));
-  const mock = join(dir, 'curl');
-  writeFileSync(mock, curlStub(fixture), {mode: 0o755});
-  t.after(() => {
-    unlinkSync(mock);
-    rmdirSync(dir);
-  });
+  t.after(() => rmSync(dir, {recursive: true}));
+  mkdirSync(join(dir, 'gradle'));
+  writeFileSync(join(dir, 'gh'), ghStub, {mode: 0o755});
+  writeFileSync(join(dir, 'gradle/libs.versions.toml'), toml);
+  writeFileSync(join(dir, 'gradle/verification-metadata.xml'), metadata);
 
   const shell = [
-    'bin=$1; shift',
-    'if command -v cygpath > /dev/null; then bin=$(cygpath -u "$bin"); fi',
-    'export PATH="$bin:$PATH"',
-    'test "$(command -v curl)" = "$bin/curl" || exit 126',
+    'dir=$1; shift',
+    'if command -v cygpath > /dev/null; then dir=$(cygpath -u "$dir"); fi',
+    'export PATH="$dir:$PATH"',
+    'test "$(command -v gh)" = "$dir/gh" || exit 126',
+    'if [ "$1" = bump ]; then set -- "$@" "$dir"; fi',
     'exec bash tools/backend-bump.sh "$@"',
   ].join('\n');
-  return (...args: string[]) => {
+  const run = (...args: string[]) => {
     const result = spawnSync('bash', ['-c', shell, 'backend-bump', dir, ...args], {
-      env: {...process.env, WAIT_MINUTES: '0'},
+      env: {...process.env, VERSIONS: versions, ASSETS: files.join(' '), UNATTESTED: unattested},
       encoding: 'utf8',
     });
     assert.ifError(result.error);
     assert.notEqual(result.status, null, 'the subprocess must exit normally');
-    assert.notEqual(result.status, 126, 'the fixture must use its curl stub');
+    assert.notEqual(result.status, 126, 'the fixture must use its gh stub');
     return result;
   };
+  const read = (name: string) => readFileSync(join(dir, 'gradle', name), 'utf8');
+  return {run, read};
 }
 
-const complete = [ANDROID, CORE, TESTING];
-const partial = [ANDROID, CORE];
-const fallbackFixture: Fixture = {
-  metadata: {[ANDROID]: ['2.0.0', '1.0.0']},
-  poms: {'1.0.0': complete, '2.0.0': partial},
-  fallback: true,
-};
-
-test('finds and verifies a complete Maven release when the first endpoint fails', t => {
-  const run = backend(t, fallbackFixture);
-  const latest = run('latest');
-  assert.equal(latest.status, 0);
-  assert.equal(latest.stdout.trim(), '1.0.0');
-  assert.equal(run('wait', '1.0.0').status, 0);
+test('latest picks the highest version, not the first listed', t => {
+  const versions = `0.1.77-anki26.11-ankiquest.9 ${VERSION} 0.1.77-anki26.09.4-ankiquest.12`;
+  const result = backend(t, {versions}).run('latest');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), VERSION);
 });
 
-test('rejects a Maven release with no testing POM', t => {
-  const run = backend(t, fallbackFixture);
-  assert.equal(run('wait', '2.0.0').status, 1);
-});
-
-test('accepts a complete current-coordinate release on the first endpoint', t => {
-  const run = backend(t, {
-    metadata: {[ANDROID]: ['3.0.0']},
-    poms: {'3.0.0': complete},
-  });
-  const latest = run('latest');
-  assert.equal(latest.status, 0);
-  assert.equal(latest.stdout.trim(), '3.0.0');
-  assert.equal(run('wait', '3.0.0').status, 0);
-});
-
-function pomPath(artifact: string, version: string) {
-  return `${artifact}/${version}/${artifact}-${version}.pom`;
-}
-
-for (const [artifact, status] of [[ANDROID, 301], [CORE, 302], [TESTING, 307], [TESTING, 204]] as const) {
-  test(`wait rejects an unverified ${artifact} POM (HTTP ${status})`, t => {
-    const run = backend(t, {
-      poms: {'3.0.0': complete.filter(name => name !== artifact)},
-      unverified: {[pomPath(artifact, '3.0.0')]: status},
-    });
-    assert.equal(run('wait', '3.0.0').status, 1);
-  });
-}
-
-test('latest skips a newer version with a redirected testing POM', t => {
-  const run = backend(t, {
-    metadata: {[ANDROID]: ['3.0.0', '2.0.0']},
-    poms: {'2.0.0': complete, '3.0.0': partial},
-    unverified: {[pomPath(TESTING, '3.0.0')]: 302},
-  });
-  const result = run('latest');
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), '2.0.0');
-});
-
-test('both listing and POM checks fall back after redirects', t => {
-  const run = backend(t, {
-    metadata: {[ANDROID]: ['3.0.0']},
-    poms: {'3.0.0': complete},
-    fallback: true,
-    unverified: {
-      [`${ANDROID}/maven-metadata.xml`]: 302,
-      ...Object.fromEntries(complete.map(artifact => [pomPath(artifact, '3.0.0'), 301])),
-    },
-  });
-  const result = run('latest');
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), '3.0.0');
-  assert.equal(run('wait', '3.0.0').status, 0);
-});
-
-const badCoordinates = [
-  {name: 'legacy-only', metadata: LEGACY_ANDROID, poms: [LEGACY_ANDROID, LEGACY_CORE, LEGACY_TESTING]},
-  {name: 'legacy Android POM', metadata: ANDROID, poms: [LEGACY_ANDROID, CORE, TESTING]},
-  {name: 'legacy core POM', metadata: ANDROID, poms: [ANDROID, LEGACY_CORE, TESTING]},
-  {name: 'legacy testing POM', metadata: ANDROID, poms: [ANDROID, CORE, LEGACY_TESTING]},
-];
-
-for (const fixture of badCoordinates) {
-  test(`latest rejects a newer ${fixture.name} release`, t => {
-    const metadata: Record<string, string[]> = {[ANDROID]: ['1.0.0']};
-    (metadata[fixture.metadata] ??= []).unshift('2.0.0');
-    const run = backend(t, {
-      metadata,
-      poms: {'1.0.0': complete, '2.0.0': fixture.poms},
-    });
-    const latest = run('latest');
-    assert.equal(latest.status, 0);
-    assert.equal(latest.stdout.trim(), '1.0.0');
-  });
-
-  test(`wait rejects a ${fixture.name} release`, t => {
-    const run = backend(t, {poms: {'2.0.0': fixture.poms}});
-    assert.equal(run('wait', '2.0.0').status, 1);
-  });
-}
-
-const unusableListings: Array<{name: string; fixture: Fixture}> = [
-  {name: 'empty current metadata', fixture: {metadata: {[ANDROID]: []}}},
-  {name: 'both endpoints fail', fixture: {}},
-  {name: 'no complete version', fixture: {metadata: {[ANDROID]: ['2.0.0']}, poms: {'2.0.0': partial}}},
-  {name: 'legacy-only metadata and artifacts', fixture: {
-    metadata: {[LEGACY_ANDROID]: ['2.0.0']},
-    poms: {'2.0.0': [LEGACY_ANDROID, LEGACY_CORE, LEGACY_TESTING]},
-  }},
-];
-
-for (const {name, fixture} of unusableListings) {
-  test(`latest fails explicitly when ${name}`, t => {
-    const result = backend(t, fixture)('latest');
+for (const versions of ['', 'unavailable']) {
+  test(`latest fails when the listing is ${versions || 'empty'}`, t => {
+    const result = backend(t, {versions}).run('latest');
     assert.notEqual(result.status, 0);
     assert.equal(result.stdout.trim(), '');
+  });
+}
+
+test('bump writes the version and the hash of every file', t => {
+  const {run, read} = backend(t);
+  const result = run('bump', VERSION);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(read('libs.versions.toml'), TOML.replace('0.1.77-anki26.09.4-ankiquest.12', VERSION));
+  const metadata = read('verification-metadata.xml');
+  const [before, after] = METADATA.split(/(?<=<components>\n)[^]*(?=   <\/components>)/);
+  assert.ok(metadata.startsWith(before) && metadata.endsWith(after));
+  assert.doesNotMatch(metadata, /version="old"/);
+  assert.deepEqual(
+    [...metadata.matchAll(/<artifact name="(.*)">\n +<sha256 value="(.*)"\/>/g)].map(match => match.slice(1)),
+    names.map(name => [name, createHash('sha256').update(name).digest('hex')]),
+  );
+});
+
+for (const [problem, fixture] of [
+  ['a file is missing', {files: names.slice(1)}],
+  ['a file is not attested', {unattested: names[3]}],
+  ['the toml has no ankiBackend line', {toml: '[versions]\n'}],
+  ['the metadata has no components', {metadata: '<verification-metadata/>\n'}],
+] as const) {
+  test(`bump changes nothing when ${problem}`, t => {
+    const {run, read} = backend(t, fixture as Parameters<typeof backend>[1]);
+    assert.notEqual(run('bump', VERSION).status, 0);
+    assert.equal(read('libs.versions.toml'), ('toml' in fixture ? fixture.toml : TOML));
+    assert.equal(read('verification-metadata.xml'), ('metadata' in fixture ? fixture.metadata : METADATA));
   });
 }
 
@@ -214,7 +140,7 @@ function find(t: TestContext, dispatched = '', requested = '') {
   const mock = join(tools, 'backend-bump.sh');
   const called = join(dir, 'called');
   const output = join(dir, 'output');
-  // Simulate an unavailable Maven listing and record whether it was needed.
+  // Simulate an unavailable release listing and record whether it was needed.
   writeFileSync(mock, '#!/usr/bin/env bash\ntouch called\nexit 1\n', {mode: 0o755});
   writeFileSync(output, '');
   t.after(() => {

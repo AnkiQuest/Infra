@@ -1,96 +1,71 @@
 #!/usr/bin/env bash
-# Logic for backend-bump.yml: finding the newest published backend version,
-# waiting for Maven Central to serve it, and the pin edit in the app's
-# gradle/libs.versions.toml.
+# Logic for backend-bump.yml: finding the newest backend release of
+# AnkiQuest/Anki-Android-Backend and moving the app to it: ankiBackend in
+# gradle/libs.versions.toml and the SHA-256 of every file Gradle downloads
+# in gradle/verification-metadata.xml.
 #
 # usage:
-#   backend-bump.sh latest          newest version served for the artefacts
-#   backend-bump.sh wait <version>  poll until that version's poms are served
-#   backend-bump.sh bump <version> <toml>   edit ankiBackend in place
+#   backend-bump.sh latest                  newest released version
+#   backend-bump.sh bump <version> <app>    edit both files in the checkout <app>
+#
+# Needs gh, signed in.
 set -euo pipefail
 
-GROUP=org.ankiquest
-# The repository path of the group: org/ankiquest
-GROUP_PATH=${GROUP//.//}
-# Android's version catalog uses only these three coordinates.
-ANDROID="ankiquest-backend-android"
-CORE="ankiquest-backend-core"
-TESTING="ankiquest-android-backend-testing"
-# How long `wait` polls; the check runs it with 0
-WAIT_MINUTES=${WAIT_MINUTES:-20}
-
-maven_request() { # <repository path> [curl options]
-  local path=$1
-  shift
-  local base response
-  for base in https://repo1.maven.org/maven2 https://repo.maven.apache.org/maven2; do
-    # curl -f still accepts redirects. Require exactly HTTP 200 before
-    # treating the requested metadata or POM as available.
-    if response=$(curl -fs --connect-timeout 5 --max-time 15 --write-out '\n%{http_code}' "$@" "$base/$path") &&
-      [ "${response##*$'\n'}" = 200 ]; then
-      printf '%s\n' "${response%$'\n'*}"
-      return 0
-    fi
-  done
-  return 1
-}
-
-versions() { # <coordinate> -> prints every version its metadata lists
-  maven_request "$GROUP_PATH/$1/maven-metadata.xml" \
-    | sed -n 's:.*<version>\(.*\)</version>.*:\1:p'
-}
-
-served() { # <version> -> succeeds when all three artefacts' poms are served
-  local coord
-  for coord in "$ANDROID" "$CORE" "$TESTING"; do
-    maven_request "$GROUP_PATH/$coord/$1/$coord-$1.pom" --head > /dev/null || return 1
-  done
-}
+REPO=AnkiQuest/Anki-Android-Backend
+# What the app downloads of a release, in the order Gradle lists it
+FILES=(ankiquest-android-backend-testing:jar ankiquest-backend-android:aar ankiquest-backend-core:jar)
 
 case "${1:-}" in
   latest)
-    # Newest first; a version missing an artefact (a cancelled publish
-    # run) is skipped
-    if ! available=$(versions "$ANDROID" | sort -uVr); then
-      echo "::error::Could not list backend versions from Maven Central" >&2
+    # A release appears with all its files, so the newest one is complete
+    version=$(gh api --paginate "repos/$REPO/releases" \
+      --jq '.[] | select((.draft or .prerelease) | not) | .tag_name | select(test("^v.+-ankiquest\\.[0-9]+$")) | ltrimstr("v")' \
+      | sort -Vr | sed -n 1p)
+    if [ -z "$version" ]; then
+      echo "::error::$REPO has no backend release" >&2
       exit 1
     fi
-    while IFS= read -r version; do
-      [ -n "$version" ] || continue
-      if served "$version"; then
-        echo "$version"
-        exit 0
-      fi
-    done <<< "$available"
-    echo "::error::No complete backend version is served by Maven Central" >&2
-    exit 1
-    ;;
-  wait)
-    version=$2
-    deadline=$(( $(date +%s) + WAIT_MINUTES * 60 ))
-    while true; do
-      if served "$version"; then
-        echo "Maven Central serves $version"
-        exit 0
-      fi
-      if [ "$(date +%s)" -ge "$deadline" ]; then
-        echo "::error::Maven Central does not serve $version after $WAIT_MINUTES minutes" >&2
-        exit 1
-      fi
-      sleep 15
-    done
+    echo "$version"
     ;;
   bump)
     version=$2
-    toml=$3
+    toml=$3/gradle/libs.versions.toml
+    metadata=$3/gradle/verification-metadata.xml
     if [ "$(grep -c "^ankiBackend = '" "$toml")" != 1 ]; then
       echo "no single ankiBackend line in $toml" >&2
       exit 1
     fi
+    if [ "$(grep -c '^   </\?components>$' "$metadata")" != 2 ]; then
+      echo "no single components block in $metadata" >&2
+      exit 1
+    fi
+
+    release=$(mktemp -d)
+    trap 'rm -rf "$release"' EXIT
+    gh release download "v$version" --repo "$REPO" --dir "$release"
+    components=$release/components
+    for file in "${FILES[@]}"; do
+      module=${file%:*}
+      echo "      <component group=\"org.ankiquest\" name=\"$module\" version=\"$version\">"
+      for extension in "${file#*:}" module; do
+        name=$module-$version.$extension
+        # Only what the release workflow built from master
+        gh attestation verify "$release/$name" --repo "$REPO" \
+          --signer-workflow "$REPO/.github/workflows/build-release.yml" --source-ref refs/heads/master >&2
+        sum=$(sha256sum < "$release/$name")
+        echo "         <artifact name=\"$name\">"
+        echo "            <sha256 value=\"${sum%% *}\"/>"
+        echo "         </artifact>"
+      done
+      echo "      </component>"
+    done > "$components"
+
     sed -i "s/^ankiBackend = '[^']*'/ankiBackend = '$version'/" "$toml"
+    # Replace what is between <components> and </components>
+    sed -i -e "/^   <components>\$/r $components" -e '/^   <components>$/,/^   <\/components>$/{//!d}' "$metadata"
     ;;
   *)
-    echo "usage: backend-bump.sh latest | wait <version> | bump <version> <toml>" >&2
+    echo "usage: backend-bump.sh latest | bump <version> <app>" >&2
     exit 2
     ;;
 esac
