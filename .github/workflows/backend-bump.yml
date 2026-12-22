@@ -91,6 +91,11 @@ jobs:
           git clone -q --depth 1 --filter=blob:none --sparse "https://github.com/AnkiQuest/AnkiQuest-Android.git" app
           git -C app sparse-checkout set --no-cone /gradle/libs.versions.toml
 
+      - name: Build the proposal check
+        run: |
+          cargo build -q --locked --release --manifest-path tools/source-watch/Cargo.toml
+          echo "$PWD/tools/source-watch/target/release" >> "$GITHUB_PATH"
+
       - name: Open or update the pull request
         env:
           GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}
@@ -108,7 +113,6 @@ jobs:
             git -C app fetch -q --depth 1 origin backend-bump
             git -C app checkout -q -B backend-bump FETCH_HEAD
           else
-            git -C app push -q origin --delete backend-bump 2>/dev/null || true
             git -C app checkout -q -b backend-bump
           fi
 
@@ -122,15 +126,12 @@ jobs:
           title="chore(deps): use AnkiQuest/Anki-Android-Backend $VERSION"
           body="Raises the backend the app builds against to $VERSION, the version AnkiQuest/Anki-Android-Backend published to Maven Central (org.ankiquest:ankiquest-backend-android, ankiquest-backend-core and ankiquest-android-backend-testing)."
           git -C app commit -q -m "$title" -m "AnkiQuest/Anki-Android-Backend published $VERSION; the app builds against it."
-          if ! git -C app push -q origin backend-bump; then
-            echo "::error::$repo: push failed"
-            exit 1
-          fi
-
           if [ -n "$open" ]; then
+            git -C app push -q origin backend-bump
             gh api -X PATCH "repos/$repo/pulls/$open" -f title="$title" -f body="$body" --silent
             echo "$repo: updated pull request #$open to $VERSION" >> "$GITHUB_STEP_SUMMARY"
           else
+            source-watch propose "$repo" "$base" backend-bump app
             url=$(gh api "repos/$repo/pulls" --jq .html_url \
               -f base="$base" -f head=backend-bump -f title="$title" -f body="$body")
             echo "$repo: opened $url" >> "$GITHUB_STEP_SUMMARY"

@@ -475,7 +475,10 @@ impl<G: GitHub, W: Workspace> Watch<'_, G, W> {
         // Move the pin: on the open pull request's branch, else on the default branch
         let (start, push) = match &open {
             Some(_) => (branch.as_str(), Push::Update),
-            None => (base.as_str(), Push::Replace),
+            None => {
+                let prior = self.gh.previous_pull(&entry.target, &branch)?;
+                (base.as_str(), Push::proposal(&base, prior)?)
+            }
         };
         self.work.checkout(&entry.target, start)?;
         let moved = pin::set(&self.work.read(pin::MANIFEST)?, &entry.source, &current)?;
@@ -1337,6 +1340,7 @@ mod tests {
         gh.drafts.insert(
             branch.into(),
             DraftPull {
+                base: "master".into(),
                 head: head.clone(),
                 url: "existing-draft".into(),
                 state: DraftState::Open,
@@ -1490,6 +1494,7 @@ mod tests {
         gh.drafts.insert(
             branch.clone(),
             DraftPull {
+                base: "master".into(),
                 head: head.clone(),
                 url: "https://github.com/owner/target/pull/200".into(),
                 state: DraftState::Open,
@@ -1776,6 +1781,24 @@ mod tests {
             vec![format!("close {SYNC}#4: {ANKI} pins {NEW}.")]
         );
         assert_eq!(work.log(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_closed_pin_stays_held() {
+        let (mut gh, work, entry) = pinned_at(OLD);
+        gh.drafts.insert(
+            FSRS_BRANCH.into(),
+            DraftPull {
+                base: "master".into(),
+                head: OLD.into(),
+                url: "closed".into(),
+                state: DraftState::Closed,
+            },
+        );
+        let summary = run(&gh, &work, SYNC, &[entry]);
+        assert!(summary.failures[0].1.contains("closed without merging"));
+        assert!(work.log().is_empty());
+        assert!(gh.writes().is_empty());
     }
 
     #[test]

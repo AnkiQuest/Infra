@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use crate::github::{NewPull, Pull};
+use crate::github::{DraftPull, NewPull, Pull};
 use crate::workspace::{Push, Workspace};
 
 /// The GitHub calls landing makes.
@@ -23,6 +23,7 @@ pub trait Pulls {
     fn default_branch(&self, repo: &str) -> Result<String, String>;
     /// The open pull request from `branch` of the same repository.
     fn open_pull(&self, repo: &str, branch: &str) -> Result<Option<Pull>, String>;
+    fn previous_pull(&self, repo: &str, branch: &str) -> Result<Option<DraftPull>, String>;
     /// Opens a pull request and returns it.
     fn create_pull(&self, repo: &str, pull: &NewPull) -> Result<Pull, String>;
     fn edit_pull(&self, repo: &str, number: u64, title: &str, body: &str) -> Result<(), String>;
@@ -260,10 +261,11 @@ fn propose(
             pull
         }
         None => {
-            // The checkout is the latest default branch
+            let prior = gh.previous_pull(repo, &change.fallback)?;
+            let push = Push::proposal(base, prior)?;
             work.checkout(repo, base)?;
             change.write(work)?;
-            work.push(&change.fallback, &message, Push::Replace)?;
+            work.push(&change.fallback, &message, push)?;
             let new = NewPull {
                 draft: false,
                 base: base.to_owned(),
@@ -340,6 +342,7 @@ mod tests {
         /// Files the default branch gets after the first refusal (someone merged).
         moved: Vec<(String, String)>,
         open: Option<Pull>,
+        prior: Option<DraftPull>,
         /// The open pull request's checks.
         checks: Checks,
         /// Simulates a new head after the check result was captured.
@@ -472,6 +475,10 @@ mod tests {
 
         fn open_pull(&self, _repo: &str, _branch: &str) -> Result<Option<Pull>, String> {
             Ok(self.open.clone())
+        }
+
+        fn previous_pull(&self, _: &str, _: &str) -> Result<Option<DraftPull>, String> {
+            Ok(self.prior.clone())
         }
 
         fn create_pull(&self, _repo: &str, pull: &NewPull) -> Result<Pull, String> {
@@ -749,6 +756,24 @@ mod tests {
             ]
         );
         assert_eq!(r.master("AGENTS.md").unwrap(), "new rules\n");
+    }
+
+    #[test]
+    fn a_closed_fallback_stays_held() {
+        let prior = DraftPull {
+            base: "master".into(),
+            url: "previous".into(),
+            head: "a".repeat(40),
+            state: crate::github::DraftState::Closed,
+        };
+        let r = Remote {
+            prior: Some(prior),
+            ..Remote::new(&[("AGENTS.md", "old\n")])
+        };
+        *r.refusals.borrow_mut() = 2;
+        let error = land(&r, &r, &change()).unwrap_err();
+        assert!(error.contains("closed without merging"));
+        assert!(!r.log().iter().any(|entry| entry.contains(FALLBACK)));
     }
 
     #[test]

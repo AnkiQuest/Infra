@@ -151,11 +151,15 @@ jobs:
           # token. No later step runs code from the fork or upstream.
           persist-credentials: true # zizmor: ignore[artipacked]
 
-      - name: Build fork-sync
+      - name: Build fork-sync and the proposal check
         if: steps.compare.outputs.upstream_new != '0' || env.OPEN != ''
         run: |
           cargo build -q --locked --release --manifest-path dev/tools/fork-sync/Cargo.toml
           echo "$PWD/dev/tools/fork-sync/target/release" >> "$GITHUB_PATH"
+          if [ -z "$OPEN" ]; then
+            cargo build -q --locked --release --manifest-path dev/tools/source-watch/Cargo.toml
+            echo "$PWD/dev/tools/source-watch/target/release" >> "$GITHUB_PATH"
+          fi
 
       # The open pull request's branch gets the new merge on top; without one,
       # the branch starts again from the fork's branch.
@@ -172,8 +176,7 @@ jobs:
             git fetch -q origin "+$SYNC:refs/remotes/origin/$SYNC"
             git checkout -q -B "$SYNC" "refs/remotes/origin/$SYNC"
           else
-            git push -q origin --delete "$SYNC" 2>/dev/null || true
-            git checkout -q -B "$SYNC" "$BRANCH"
+            git checkout -q -b "$SYNC" "$BRANCH"
           fi
 
           # A watched source is not the fork's upstream: AGENTS.md stays as is
@@ -203,7 +206,11 @@ jobs:
             fi
           fi
           if [ "$result" = merged ]; then
-            git push -q origin "$SYNC"
+            if [ -n "$OPEN" ]; then
+              git push -q origin "$SYNC"
+            else
+              source-watch propose "$FORK" "$BRANCH" "$SYNC" .
+            fi
           fi
 
       - name: Open or update the pull request
