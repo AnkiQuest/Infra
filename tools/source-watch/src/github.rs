@@ -6,7 +6,7 @@ use std::process::Command;
 
 use serde::Deserialize;
 
-use crate::land::Checks;
+use crate::land::{Change, Checks, Revision, TreeEntry, generated_only};
 use crate::workflow_review::ReviewedPull;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -449,6 +449,56 @@ impl GitHub for Gh {
     }
 }
 
+#[derive(Deserialize)]
+struct PullReference {
+    sha: String,
+    #[serde(rename = "ref")]
+    branch: String,
+    repo: PullRepository,
+}
+
+#[derive(Deserialize)]
+struct PullRepository {
+    full_name: String,
+}
+
+#[derive(Deserialize)]
+struct PullReferences {
+    state: String,
+    draft: bool,
+    base: PullReference,
+    head: PullReference,
+}
+
+#[derive(Deserialize)]
+struct RootTree {
+    tree: Vec<TreeEntry>,
+    truncated: bool,
+}
+
+impl Gh {
+    /// Read only the root tree of an immutable revision. The object IDs on
+    /// directory entries commit to every descendant, including file modes.
+    fn root_tree(&self, repo: &str, revision: &str) -> Result<Vec<TreeEntry>, String> {
+        if !crate::source_port::revision(revision) {
+            return Err("invalid generated file revision".into());
+        }
+        let path = format!("repos/{repo}/git/commits/{revision}");
+        let tree_id = self.api(repo, &[&path, "--jq", ".tree.sha"])?;
+        let tree_id = tree_id.trim();
+        if !crate::source_port::revision(tree_id) {
+            return Err("invalid generated file tree ID".into());
+        }
+        let path = format!("repos/{repo}/git/trees/{tree_id}");
+        let root: RootTree =
+            serde_json::from_str(&self.api(repo, &[&path])?).map_err(|e| format!("{path}: {e}"))?;
+        if root.truncated {
+            return Err("generated file tree was truncated".into());
+        }
+        Ok(root.tree)
+    }
+}
+
 impl crate::land::Pulls for Gh {
     fn default_branch(&self, repo: &str) -> Result<String, String> {
         GitHub::default_branch(self, repo)
@@ -508,9 +558,53 @@ impl crate::land::Pulls for Gh {
         Ok(())
     }
 
-    /// The check runs and statuses of the pull request's head, from
-    /// `gh pr view --json statusCheckRollup`.
-    fn checks(&self, repo: &str, number: u64) -> Result<Checks, String> {
+    fn generated_revision(
+        &self,
+        repo: &str,
+        number: u64,
+        base: &str,
+        change: &Change,
+    ) -> Result<Revision, String> {
+        let path = format!("repos/{repo}/pulls/{number}");
+        let pull: PullReferences =
+            serde_json::from_str(&self.api(repo, &[&path])?).map_err(|e| format!("{path}: {e}"))?;
+        if pull.state != "open"
+            || pull.draft
+            || pull.base.repo.full_name != repo
+            || pull.head.repo.full_name != repo
+            || pull.base.branch != base
+            || pull.head.branch != change.fallback
+            || !crate::source_port::revision(&pull.base.sha)
+            || !crate::source_port::revision(&pull.head.sha)
+        {
+            return Err(format!("#{number}: unexpected generated pull request"));
+        }
+
+        // Compare from the immutable merge base, not from a moving ref.
+        let path = format!("repos/{repo}/compare/{}...{}", pull.base.sha, pull.head.sha);
+        let ancestor = self.api(repo, &[&path, "--jq", ".merge_base_commit.sha"])?;
+        let before = self.root_tree(repo, ancestor.trim())?;
+        let base_tree = self.root_tree(repo, &pull.base.sha)?;
+        let head_tree = self.root_tree(repo, &pull.head.sha)?;
+        if !generated_only(&before, &base_tree, &head_tree, &change.files) {
+            return Err(format!(
+                "#{number}: unexpected changes outside the generated update"
+            ));
+        }
+        for (path, text) in &change.files {
+            if GitHub::file(self, repo, path, &pull.head.sha)? != *text {
+                return Err(format!("#{number}: generated file {path} changed"));
+            }
+        }
+
+        Ok(Revision {
+            base: pull.base.sha,
+            head: pull.head.sha,
+        })
+    }
+
+    /// The check runs and statuses must describe the verified head.
+    fn checks(&self, repo: &str, number: u64, revision: &Revision) -> Result<Checks, String> {
         let number = number.to_string();
         let args = [
             "pr",
@@ -519,19 +613,32 @@ impl crate::land::Pulls for Gh {
             "--repo",
             repo,
             "--json",
-            "statusCheckRollup",
+            "baseRefOid,headRefOid,statusCheckRollup",
         ];
         let out = gh(&args)?;
         let view: RawChecks = serde_json::from_str(&out).map_err(|e| format!("#{number}: {e}"))?;
+        if view.base != revision.base || view.head != revision.head {
+            return Err(format!(
+                "#{number}: revision changed before checks were verified"
+            ));
+        }
         Ok(rollup(&view.status_check_rollup))
     }
 
     /// `gh pr merge --admin`: merges past the approval rule and the merge
     /// queue, which the account's pull request bypass allows.
-    fn bypass_merge(&self, repo: &str, number: u64) -> Result<(), String> {
+    fn bypass_merge(&self, repo: &str, number: u64, head: &str) -> Result<(), String> {
         let number = number.to_string();
         gh(&[
-            "pr", "merge", &number, "--repo", repo, "--admin", "--squash",
+            "pr",
+            "merge",
+            &number,
+            "--repo",
+            repo,
+            "--admin",
+            "--squash",
+            "--match-head-commit",
+            head,
         ])?;
         Ok(())
     }
@@ -555,6 +662,10 @@ fn gh(args: &[&str]) -> Result<String, String> {
 
 #[derive(Deserialize)]
 struct RawChecks {
+    #[serde(rename = "baseRefOid")]
+    base: String,
+    #[serde(rename = "headRefOid")]
+    head: String,
     #[serde(rename = "statusCheckRollup")]
     status_check_rollup: Vec<RawCheck>,
 }

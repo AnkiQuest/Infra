@@ -151,9 +151,25 @@ fn move_upstream_licence(clone: &Path, spdx: &str) -> Result<(), String> {
     .map(|name| clone.join(name))
     .find(|path| path.is_file())
     .ok_or("upstream's licence file isn't at the root: move its text to LICENSES/ by hand")?;
+    check_target(clone, &target)?;
     let target = clone.join(target);
+    if source.is_symlink() || target.exists() {
+        return Err("expected an ordinary licence file and a new destination".into());
+    }
     fs::create_dir_all(clone.join("LICENSES")).map_err(|e| e.to_string())?;
-    fs::rename(&source, &target).map_err(|e| format!("{}: {e}", source.display()))
+    fs::rename(&source, &target).map_err(|e| format!("{}: {e}", source.display()))?;
+    git(
+        Mode::Apply,
+        Effect::Read,
+        clone,
+        &[
+            "add",
+            "--",
+            &source.to_string_lossy(),
+            &target.to_string_lossy(),
+        ],
+    )?;
+    Ok(())
 }
 
 /// How the clone builds: `--gradle-dir` if given, Flutter with a root
@@ -212,6 +228,113 @@ fn find_gradle(clone: &Path) -> Result<String, String> {
     }
 }
 
+/// Reject links in the checkout before reading a notice or writing a file.
+fn check_target(clone: &Path, relative: &str) -> Result<(), String> {
+    let mut path = clone.to_owned();
+    for part in Path::new(relative).components() {
+        let std::path::Component::Normal(name) = part else {
+            return Err(format!("invalid generated path: {relative}"));
+        };
+        path.push(name);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_symlink() => {
+                return Err(format!("refusing symlink: {}", path.display()));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Ok(())
+}
+
+fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    fs::File::create_new(path)
+        .and_then(|mut file| file.write_all(text.as_bytes()))
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// A dry run prepares a new clone. Applying it must use the exact clean
+/// branch reviewed in that directory, without resetting or rebuilding it.
+fn prepare(args: &Args, fork: &mut Fork, work: &Path) -> Result<PathBuf, String> {
+    let clone = work.join(&fork.repo);
+    let clone = clone.as_path();
+    let url = format!("https://github.com/{}.git", fork.upstream);
+    let body = work.join(format!("{}-pr.md", fork.repo));
+    let message = work.join(format!("{}-commit.txt", fork.repo));
+    let stamp = work.join(format!("{}-head.txt", fork.repo));
+    let local = |args: &[&str]| git(Mode::Apply, Effect::Read, clone, args);
+    if fs::symlink_metadata(clone).is_ok() {
+        if args.mode != Mode::Apply || clone.is_symlink() || !clone.is_dir() {
+            return Err("use a fresh work directory for the dry run".into());
+        }
+        let git_dir = clone.join(".git");
+        if git_dir.is_symlink() || !git_dir.is_dir() || body.is_symlink() || stamp.is_symlink() {
+            return Err("expected a prepared fork checkout and review files".into());
+        }
+        fork.build = find_build(clone, &args.gradle_dir)?;
+        let head = fs::read_to_string(&stamp).map_err(|e| e.to_string())?;
+        if local(&["config", "--get-all", "remote.origin.url"])? != url
+            || local(&["symbolic-ref", "--short", "HEAD"])? != CI_BRANCH
+            || local(&["rev-parse", "HEAD"])? != head
+            || !local(&["status", "--porcelain", "--untracked-files=all"])?.is_empty()
+            || fs::read_to_string(&body).map_err(|e| e.to_string())? != render::fork_pr(fork)
+        {
+            return Err("prepared checkout or review changed, use fresh work".into());
+        }
+        return Ok(body);
+    }
+
+    fs::create_dir(clone).map_err(|e| format!("{}: {e}", clone.display()))?;
+    git(
+        Mode::Apply,
+        Effect::Read,
+        work,
+        &["clone", "--quiet", "--single-branch", &url, &fork.repo],
+    )?;
+    fork.build = find_build(clone, &args.gradle_dir)?;
+    git(
+        Mode::Apply,
+        Effect::Read,
+        clone,
+        &[
+            "checkout",
+            "--quiet",
+            "-b",
+            CI_BRANCH,
+            &format!("origin/{}", fork.upstream_branch),
+        ],
+    )?;
+    let files = render::files(fork);
+    for (path, _) in &files {
+        check_target(clone, path)?;
+    }
+    move_upstream_licence(clone, &fork.upstream_spdx)?;
+    for (path, mut text) in files {
+        let target = clone.join(&path);
+        if target.exists() {
+            if path == "NOTICE" {
+                // Apache-2.0 section 4(d): upstream's NOTICE stays
+                let upstream = fs::read_to_string(&target).map_err(|e| format!("{path}: {e}"))?;
+                text = format!("{}\n\n\n{text}", upstream.trim_end());
+            } else {
+                println!("replaces upstream's {path}: review the diff");
+            }
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&target, text).map_err(|e| format!("{path}: {e}"))?;
+        local(&["add", "--", &path])?;
+    }
+    write_new(&message, &render::fork_commit(fork))?;
+    local(&["commit", "--quiet", "--file", &message.to_string_lossy()])?;
+    write_new(&body, &render::fork_pr(fork))?;
+    write_new(&stamp, &local(&["rev-parse", "HEAD"])?)?;
+    Ok(body)
+}
+
 /// Creates the fork, sets it up like the other forks and opens the CI pull request.
 fn adopt(args: &Args) -> Result<(), String> {
     let mode = args.mode;
@@ -221,6 +344,8 @@ fn adopt(args: &Args) -> Result<(), String> {
     // The build is settled from the clone below.
     let mut fork = describe(args, Build::Gradle(".".into()))?;
     let full = fork.full();
+    let body = prepare(args, &mut fork, &work)?;
+    let clone = work.join(&fork.repo);
 
     // The fork, unless it exists already
     let exists = gh(
@@ -315,59 +440,6 @@ fn adopt(args: &Args) -> Result<(), String> {
         ],
     )?;
 
-    // A clone with the CI branch, from upstream's default branch
-    let clone = work.join(&fork.repo);
-    if !clone.exists() {
-        let url = format!("https://github.com/{}.git", fork.upstream);
-        git(
-            Mode::Apply,
-            Effect::Read,
-            &work,
-            &["clone", "--quiet", "--single-branch", &url, &fork.repo],
-        )?;
-    }
-    git(
-        Mode::Apply,
-        Effect::Read,
-        &clone,
-        &[
-            "checkout",
-            "--quiet",
-            "-B",
-            CI_BRANCH,
-            &format!("origin/{}", fork.upstream_branch),
-        ],
-    )?;
-    fork.build = find_build(&clone, &args.gradle_dir)?;
-    move_upstream_licence(&clone, &fork.upstream_spdx)?;
-    for (path, mut text) in render::files(&fork) {
-        let target = clone.join(&path);
-        if target.exists() {
-            if path == "NOTICE" {
-                // Apache-2.0 section 4(d): upstream's NOTICE stays
-                let upstream = fs::read_to_string(&target).map_err(|e| format!("{path}: {e}"))?;
-                text = format!("{}\n\n\n{text}", upstream.trim_end());
-            } else {
-                println!("replaces upstream's {path}: review the diff");
-            }
-        }
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(&target, text).map_err(|e| format!("{path}: {e}"))?;
-    }
-    git(Mode::Apply, Effect::Read, &clone, &["add", "--all"])?;
-    let message = work.join(format!("{}-commit.txt", fork.repo));
-    fs::write(&message, render::fork_commit(&fork)).map_err(|e| e.to_string())?;
-    git(
-        Mode::Apply,
-        Effect::Read,
-        &clone,
-        &["commit", "--quiet", "--file", &message.to_string_lossy()],
-    )?;
-    let body = work.join(format!("{}-pr.md", fork.repo));
-    fs::write(&body, render::fork_pr(&fork)).map_err(|e| e.to_string())?;
-
     // Push and open the pull request
     let remote = format!("https://github.com/{full}.git");
     git(
@@ -407,7 +479,7 @@ fn adopt(args: &Args) -> Result<(), String> {
         fork.build
     );
     println!(
-        "hill: give COMPANION_RELEASE_KEYSTORE, COMPANION_RELEASE_KEY_PASSWORD and FORK_SYNC_TOKEN access to {full}"
+        "hill: give {full} the secrets COMPANION_RELEASE_KEYSTORE and COMPANION_RELEASE_KEY_PASSWORD, and add it to the repositories FORK_SYNC_TOKEN can write to"
     );
     println!(
         "hill: enable Dependabot version updates, off on every new fork: https://github.com/{full}/settings/security_analysis"

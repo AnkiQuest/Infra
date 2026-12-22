@@ -60,14 +60,14 @@ pub fn body(names: &Names, status: &Status) -> String {
     );
 
     // Left to do: conflicts first, they block the merge
-    if !status.markers.is_empty() || !status.submodules.is_empty() {
+    if !status.unresolved.is_empty() || !status.submodules.is_empty() {
         out.push_str(&format!(
-            "\n## Conflicts\n\nThe merge is committed unresolved. Fix it on `{branch}` and push; the next run adds to this branch.\n"
+            "\n## Conflicts\n\nThe merge is committed unresolved. Fix it on `{branch}` in a separate commit and push; the next run adds to this branch. If a resolved path keeps its existing bytes, acknowledge it in that commit using a `Sync-resolved: [\"path\"]` trailer.\n"
         ));
     }
-    if !status.markers.is_empty() {
-        out.push_str("\nFiles with conflict markers:\n\n");
-        for path in &status.markers {
+    if !status.unresolved.is_empty() {
+        out.push_str("\nFiles with unresolved conflicts:\n\n");
+        for path in &status.unresolved {
             out.push_str(&format!("- `{path}`\n"));
         }
     }
@@ -112,7 +112,7 @@ mod tests {
         Status {
             commit: SHA.to_owned(),
             commits: 12,
-            markers: Vec::new(),
+            unresolved: Vec::new(),
             submodules: Vec::new(),
             guidance: Guidance::Same,
         }
@@ -153,14 +153,14 @@ mod tests {
     #[test]
     fn conflicts_listed() {
         let mut s = clean();
-        s.markers = vec!["AnkiDroid/build.gradle".to_owned()];
+        s.unresolved = vec!["AnkiDroid/build.gradle".to_owned()];
         s.submodules = vec![Submodule {
             path: "anki".to_owned(),
             ours: Some("a".repeat(40)),
             theirs: "b".repeat(40),
         }];
         let b = body(&names(), &s);
-        assert!(b.contains("Fix it on `sync/ankidroid/Anki-Android` and push"));
+        assert!(b.contains("Fix it on `sync/ankidroid/Anki-Android`"));
         assert!(b.contains("- `AnkiDroid/build.gradle`\n"));
         assert!(b.contains("- `anki`: ours `aaaaaaaaaa`, upstream `bbbbbbbbbb`\n"));
     }

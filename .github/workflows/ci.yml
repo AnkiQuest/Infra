@@ -20,8 +20,8 @@ concurrency:
 
 jobs:
   # Whether anything besides documentation changed, from this pull request's
-  # own code-changed action. The other jobs skip a docs-only change; nothing
-  # here reads the docs.
+  # own code-changed action. Required reusable checks still report their
+  # child job names on docs-only changes, without running expensive work.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -41,12 +41,12 @@ jobs:
   # nix-check.yml. The flake's checks include the formatting.
   flake:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
     uses: ./.github/workflows/nix-check.yml
     with:
       all-systems: true
       format: ""
       actionlint: true
+      skip: ${{ needs.changes.outputs.code != 'true' }}
       timeout-minutes: 20
 
   # zizmor's security audit of the workflows and actions, a check of its
