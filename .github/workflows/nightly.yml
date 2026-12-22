@@ -44,9 +44,9 @@ env:
   ASSET_LIMIT: 2147483648
   WSL_CONFIG: .#nixosConfigurations.ankiquest-wsl-release.config
   REGISTRY: ghcr.io/ankiquest
-  # Only master pushes images and cache paths and publishes the release.
-  PUBLISH: ${{ github.ref == 'refs/heads/master' }}
-  CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+  # The explicit opt-in controls publication, not pull request or master validation.
+  PUBLISH: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ANKIQUEST_PUBLICATION_ENABLED == 'true' }}
+  CACHIX_AUTH_TOKEN: ${{ github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ANKIQUEST_PUBLICATION_ENABLED == 'true' && secrets.CACHIX_AUTH_TOKEN || '' }}
 
 jobs:
   # The WSL image and the Windows configuration, for the release.
@@ -77,7 +77,7 @@ jobs:
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ankiquest
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
           skipPush: ${{ env.PUBLISH != 'true' || env.CACHIX_AUTH_TOKEN == '' }}
 
       # The store path of the system goes into the notes, so a nightly can be
@@ -117,8 +117,9 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  # Every dev shell's closure in the Cachix cache, on master only; pull
-  # requests only pull. Shells already in the cache are not built again.
+  # Validate dev shell closures on master, including during a hold. Only
+  # an explicitly enabled publication pushes; pull requests only pull.
+  # Shells already in the cache are not built again.
   cache:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
@@ -127,39 +128,40 @@ jobs:
       - name: Check the token
         id: token
         run: |
-          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+          if [ "$PUBLISH" = true ] && [ -z "$CACHIX_AUTH_TOKEN" ]; then
             echo "::warning::No CACHIX_AUTH_TOKEN; the dev shells are not pushed"
             exit 0
           fi
-          echo "present=true" >> "$GITHUB_OUTPUT"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.token.outputs.present
+        if: steps.token.outputs.ready
         with:
           persist-credentials: false
 
       - name: Free disk space
-        if: steps.token.outputs.present
+        if: steps.token.outputs.ready
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-        if: steps.token.outputs.present
+        if: steps.token.outputs.ready
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
-        if: steps.token.outputs.present
+        if: steps.token.outputs.ready
         with:
           name: ankiquest
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
+          skipPush: ${{ env.PUBLISH != 'true' || env.CACHIX_AUTH_TOKEN == '' }}
 
       # A shell's inputDerivation references everything the shell needs, so
       # pushing it pushes the shell's closure.
       - name: Build the dev shells
-        if: steps.token.outputs.present
+        if: steps.token.outputs.ready
         run: |
           system=$(nix eval --impure --raw --expr builtins.currentSystem)
           for shell in $(nix eval --json ".#devShells.$system" --apply builtins.attrNames | jq -r '.[]'); do
@@ -204,7 +206,7 @@ jobs:
       - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: ankiquest
-          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          authToken: ${{ env.CACHIX_AUTH_TOKEN }}
           skipPush: ${{ env.PUBLISH != 'true' || env.CACHIX_AUTH_TOKEN == '' }}
 
       - name: Install skopeo
@@ -237,10 +239,14 @@ jobs:
             # Changed: build; on master, stream it to a file and push both tags.
             echo "$shell: building"
             nix build --out-link "stream-$shell" ".#image-$shell"
-            if [ "$PUBLISH" != true ]; then
+            if [ "$GITHUB_REF" != refs/heads/master ]; then
               continue
             fi
             "./stream-$shell" > /mnt/images/image.tar
+            if [ "$PUBLISH" != true ]; then
+              rm -f /mnt/images/image.tar "stream-$shell"
+              continue
+            fi
             skopeo copy --dest-creds "$CREDS" --digestfile /mnt/images/digest \
               docker-archive:/mnt/images/image.tar "docker://$repo:$GITHUB_SHA"
             skopeo copy --preserve-digests --src-creds "$CREDS" --dest-creds "$CREDS" \
@@ -256,7 +262,7 @@ jobs:
 
   publish:
     needs: [wsl, docker]
-    if: github.ref == 'refs/heads/master'
+    if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.ANKIQUEST_PUBLICATION_ENABLED == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
