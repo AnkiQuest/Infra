@@ -20,10 +20,7 @@
 # `reviewed` to move. tools/fork-sync holds the merge, tools/source-watch
 # the matrix.
 #
-# watch (watched.json): the other entries, by mode. "pin": a dependency
-# pinned by commit in the target's Cargo.toml; the job opens one pull
-# request moving the pin to the source's head, from sync/<owner>/<repo>-<ref>,
-# and the pin in the target's default branch is what is reviewed. "port":
+# watch (watched.json): the other entries, by mode. "port":
 # changes that need a person (a different codebase, or a release step); one
 # open issue in the fork it feeds (in Infra, titled with the fork,
 # where the fork has issues disabled), closed once `reviewed` is updated.
@@ -240,7 +237,6 @@ jobs:
   watch:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
-    # A pin bump clones the target and installs its Rust toolchain
     timeout-minutes: 30
     environment: fork-sync # FORK_SYNC_TOKEN, only for master
     permissions:
@@ -259,9 +255,8 @@ jobs:
           cargo build -q --locked --release --manifest-path tools/source-watch/Cargo.toml
           echo "$PWD/tools/source-watch/target/release" >> "$GITHUB_PATH"
 
-      # Each pin opens a dependency PR, each draft replays filtered source
-      # commits, and each manual port opens an issue. The tool checks every
-      # entry and names failures at the end.
+      # Each draft replays filtered source commits, and each manual port opens
+      # an issue. The tool checks every entry and names failures at the end.
       - name: Act on watched sources
         env:
           GH_TOKEN: ${{ secrets.FORK_SYNC_TOKEN }}

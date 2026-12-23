@@ -44,10 +44,6 @@ pub enum Mode {
     /// sync job merges it on a sync branch and opens a pull request. Its
     /// commits are reviewed once they are in the target's default branch.
     Merge,
-    /// The target pins the source's commit in Cargo.toml (`package`): the
-    /// watch job opens a pull request moving the pin. Reviewed is what the
-    /// target's default branch pins.
-    Pin { package: String },
     /// Changes need a person (porting by hand, or the release steps in
     /// `why`): the watch job opens an issue until `reviewed` is moved.
     Port { reviewed: String },
@@ -79,7 +75,7 @@ pub fn parse(json: &str) -> Result<Vec<Entry>, String> {
     let entries: Vec<Entry> =
         serde_json::from_str(json).map_err(|e| format!("watched.json: {e}"))?;
 
-    // A merge or a pin follows commits, never a version
+    // A merge follows commits, never a version
     for (index, entry) in entries.iter().enumerate() {
         let follows_commits = matches!(entry.mode, Mode::Port { .. }) || entry.kind == Kind::Branch;
         if !follows_commits {
@@ -124,8 +120,6 @@ mod tests {
     fn parses_every_mode() {
         let json = r#"[
           {"source": "a/b", "ref": "main", "kind": "branch", "mode": "merge", "target": "o/t", "why": "w"},
-          {"source": "e/f", "ref": "main", "kind": "branch", "mode": "pin", "package": "fsrs",
-           "target": "o/t", "why": "w"},
           {"source": "c/d", "ref": "main", "kind": "version", "file": "gradle.properties",
            "key": "VERSION_NAME", "mode": "port", "target": "o/t", "why": "w", "reviewed": "1.0"}
         ]"#;
@@ -134,25 +128,19 @@ mod tests {
         assert_eq!(entries[0].mode, Mode::Merge);
         assert_eq!(entries[0].branch(), "sync/a/b-main");
         assert_eq!(
-            entries[1].mode,
-            Mode::Pin {
-                package: "fsrs".into()
-            }
-        );
-        assert_eq!(
-            entries[2].kind,
+            entries[1].kind,
             Kind::Version {
                 file: "gradle.properties".into(),
                 key: "VERSION_NAME".into()
             }
         );
         assert_eq!(
-            entries[2].mode,
+            entries[1].mode,
             Mode::Port {
                 reviewed: "1.0".into()
             }
         );
-        assert_eq!(entries[2].label(), "c/d main");
+        assert_eq!(entries[1].label(), "c/d main");
     }
 
     #[test]

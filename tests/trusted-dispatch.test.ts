@@ -14,7 +14,6 @@ const writers = {
   "sync.yml": ["forks", "sync", "watch", "mirror"],
   "agents.yml": ["agents"],
   "art-pins.yml": ["art"],
-  "backend-bump.yml": ["backend-bump"],
 };
 
 for (const [file, jobs] of Object.entries(writers)) {

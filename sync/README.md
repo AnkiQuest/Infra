@@ -38,12 +38,11 @@ pull request; it stays open until merged.
 The forks are listed in `sync/forks.json`, read by `sync.yml` and `agents.yml`. The
 logic is `tools/fork-sync`, a Rust tool tested by the `Sync and agents check` workflow
 (`cargo test` in `tools/fork-sync`). The workflows use `source-watch propose`
-to publish a new proposal after the merge or backend update.
+to publish a new proposal after the merge.
 
 ## Reusing proposal branches
 
-Sync, backend bumps, watched pins and the agents and art fallback jobs
-only fast-forward branches. An open pull request gets updates on top of
+Sync and the agents and art fallback jobs only fast-forward branches. An open pull request gets updates on top of
 its branch. A closed, unmerged proposal stays on hold even if its branch
 is gone. Reopen the proposal to resume it.
 
@@ -116,14 +115,14 @@ optional tag. One run at a time, never cancelled. The logic is
 
 ## Watched sources
 
-The watch follows JSchoreels’ Anki fork and its strings, the official FSRS
-library, kuma3’s RWKV core and backend, and new upstream backend versions.
+The watch follows JSchoreels’ Anki fork and its strings,
+kuma3’s RWKV core and backend, and new upstream backend versions. Dependabot
+moves ordinary dependencies, the official FSRS library included.
 Each entry in `sync/watched.json` has a `mode` that selects how it is updated.
 
 | Mode | Sources | What happens | Reviewed |
 |---|---|---|---|
 | `merge` | kuma3's backend `rwkv` (AnkiQuest/Anki-Android-Backend); JSchoreels/anki-core-i18n `fsrs7-i18n` (AnkiQuest/anki-core-i18n) | The `sync` job merges it like an upstream on `sync/<owner>/<repo>-<ref>`. The fork keeps its `AGENTS.md`. | The target branch records which commits have landed. |
-| `pin` | open-spaced-repetition/fsrs-rs `main` (`fsrs` in AnkiQuest-Anki's `Cargo.toml`) | The `watch` job moves the `rev` in `Cargo.toml` to the source's head, runs `cargo update -p <package>`, pushes `sync/<owner>/<repo>-<ref>` and opens or updates one pull request, `chore(deps): bump <package> to <owner>/<repo> <commit>`. With that pull request open, it adds to its branch, so fixes pushed there stay. | The commit the fork's default branch pins. No `reviewed` field. |
 | `history` | JSchoreels/anki `main` and kuma3's core `rwkv` | The watcher reconstructs the complete eligible Git history, then opens a draft for review. | A merge commit preserves the filtered ancestry and its checkpoint. Closing the draft without merging stops that source. |
 | `port` | ankidroid/Anki-Android-Backend's version | A new upstream release opens or updates an issue in the fork it feeds. A fork with issues disabled gets its issue in Infra. | After porting or skipping the update, set `reviewed` to the reported version. The next run closes the issue. |
 
@@ -213,7 +212,7 @@ A change to either workflow tree needs a new review. An interrupted run
 checks the current target before opening a draft from an existing branch.
 A manual dispatch uses the watcher from Sync's default branch.
 
-A `merge`, `pin`, `draft` or `history` entry closes an issue left from when it was ported.
+A `merge`, `draft` or `history` entry closes an issue left from when it was ported.
 The `merge` mode applies to kuma3's backend and JSchoreels' strings. Every source is
 checked even when one fails, and the job names every failed source.
 The logic is `tools/source-watch` (also the `sync` job's matrix, `source-watch
@@ -267,8 +266,7 @@ admits only `master`, so a branch can't use the token. Never make it an
 organisation or repository secret: every branch could then read it. It is a
 fine-grained token for the AnkiQuest organisation with Contents, Workflows, Pull requests and Issues read and write
 on the eight forks (the `sync` job pushes upstream and watched sources' commits,
-which may change workflows, to `sync/...` branches; the `watch` job pushes pin
-branches and opens their pull requests in the `pin` entries' targets), Contents and Pull requests read
+which may change workflows, to `sync/...` branches), Contents and Pull requests read
 and write on the other repositories in `TARGETS` and in `art-consumers.json`, and Contents read on
 AnkiQuest.github.io. The `watch` job writes Infra's own
 issues with the job's `GITHUB_TOKEN`.
