@@ -89,9 +89,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         if: ${{ !inputs.skip && inputs.shell == 'runner' }}
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: ${{ !inputs.skip && inputs.shell == 'nix' }}
         with:
           extra_nix_config: |
@@ -123,7 +123,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: ${{ !inputs.skip }}
         with:
           channel: stable
@@ -158,7 +158,7 @@ jobs:
           # SUBMODULES is split into words on purpose: it holds several paths.
           # shellcheck disable=SC2086
           git submodule update --init --recursive -- $SUBMODULES
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: ${{ !inputs.skip }}
         with:
           extra_nix_config: |
