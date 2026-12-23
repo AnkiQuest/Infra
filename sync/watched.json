@@ -9,15 +9,6 @@
     "reviewed": "3083f288fbfa03b35d61f2c53194bee4a3282eae"
   },
   {
-    "source": "open-spaced-repetition/fsrs-rs",
-    "ref": "main",
-    "kind": "branch",
-    "mode": "pin",
-    "package": "fsrs",
-    "target": "AnkiQuest/AnkiQuest-Anki",
-    "why": "FSRS, with JSchoreels' FSRS-7 work merged (open-spaced-repetition/fsrs-rs#485); Cargo.toml pins a commit"
-  },
-  {
     "source": "Pedrubik2000/kuma3-anki-core",
     "ref": "rwkv",
     "kind": "branch",

@@ -134,18 +134,7 @@ mod tests {
         // kuma3's app and JSchoreels' fsrs-rs fork are no longer followed
         assert!(!sources.contains(&"Pedrubik2000/kuma3-anki-app"));
         assert!(!sources.contains(&"JSchoreels/fsrs-rs"));
-
-        // The official fsrs-rs is what AnkiQuest-Anki's Cargo.toml pins
-        let fsrs = entries
-            .iter()
-            .find(|e| e.source == "open-spaced-repetition/fsrs-rs")
-            .unwrap();
-        assert_eq!(fsrs.target, "AnkiQuest/AnkiQuest-Anki");
-        assert_eq!(
-            fsrs.mode,
-            Mode::Pin {
-                package: "fsrs".into()
-            }
-        );
+        // Dependabot moves the official fsrs-rs in AnkiQuest-Anki
+        assert!(!sources.contains(&"open-spaced-repetition/fsrs-rs"));
     }
 }
