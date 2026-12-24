@@ -118,6 +118,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: ${{ !inputs.skip && inputs.rust-cache }}
+        with:
+          # A pull request's own copy serves only itself and pushes master's
+          # caches out of the repository's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       # $IN_NIX runs one command where Nix is: on the host, or in the image
       # with the checkout at /src. A named volume keeps the image's /nix,
