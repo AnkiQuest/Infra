@@ -272,10 +272,12 @@ jobs:
             printf '%s\n' "$LOCAL_PROPERTIES" >> local.properties
           fi
           # ARGS is split into words on purpose: it holds several arguments.
-          # shellcheck disable=SC2086
+          # The dev shell replaces GRADLE_OPTS with its own, so add the retries inside it.
+          # shellcheck disable=SC2086,SC2016
           case "$SHELL_KIND" in
             runner) ./gradlew "$TASK" $ARGS --no-daemon ;;
-            nix) nix develop -c ./gradlew "$TASK" $ARGS --no-daemon ;;
+            nix) RETRIES="$GRADLE_OPTS" nix develop -c bash -c 'GRADLE_OPTS="${GRADLE_OPTS:-} $RETRIES" ./gradlew "$@"' _ \
+              "$TASK" $ARGS --no-daemon ;;
             *) echo "::error::shell must be runner or nix"; exit 1 ;;
           esac
 
