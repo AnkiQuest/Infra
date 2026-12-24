@@ -445,10 +445,6 @@ mod tests {
             Ok(())
         }
 
-        fn lock(&self, _package: &str) -> Result<(), String> {
-            unreachable!()
-        }
-
         fn push(&self, branch: &str, _message: &str, push: Push) -> Result<(), String> {
             self.log
                 .borrow_mut()

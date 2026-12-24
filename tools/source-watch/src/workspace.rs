@@ -54,8 +54,6 @@ pub trait Workspace {
     fn checkout(&self, repo: &str, branch: &str) -> Result<(), String>;
     fn read(&self, path: &str) -> Result<String, String>;
     fn write(&self, path: &str, text: &str) -> Result<(), String>;
-    /// Rewrites Cargo.lock for `package`'s new pin.
-    fn lock(&self, package: &str) -> Result<(), String>;
     /// Commits every change, if any, and pushes HEAD to `branch`.
     fn push(&self, branch: &str, message: &str, push: Push) -> Result<(), String>;
 
@@ -278,22 +276,6 @@ impl Checkout {
     pub fn sparse(dir: PathBuf, paths: &[&str]) -> Checkout {
         let paths = paths.iter().map(|p| format!("/{p}")).collect();
         Checkout { dir, paths }
-    }
-
-    fn run(&self, program: &str, args: &[&str]) -> Result<(), String> {
-        let out = Command::new(program)
-            .current_dir(&self.dir)
-            .args(args)
-            .output()
-            .map_err(|e| format!("{program}: {e}"))?;
-        if out.status.success() {
-            return Ok(());
-        }
-        Err(format!(
-            "{program} {}: {}",
-            args.first().copied().unwrap_or_default(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
     }
 
     fn git(&self, args: &[&str]) -> Result<(), String> {
@@ -541,10 +523,6 @@ impl Workspace for Checkout {
         fs::write(file, text).map_err(|e| format!("{path}: {e}"))
     }
 
-    fn lock(&self, package: &str) -> Result<(), String> {
-        self.run("cargo", &["update", "-q", "-p", package])
-    }
-
     fn push(&self, branch: &str, message: &str, push: Push) -> Result<(), String> {
         if let Push::Source(sha) = &push {
             if !source_port::revision(sha) {
@@ -662,7 +640,7 @@ mod tests {
     #[test]
     fn closed_work_stays_held() {
         let f = Fixture::new("closed");
-        for branch in ["sync/owner/repo", "backend-bump"] {
+        for branch in ["sync/owner/repo", "sync/owner/other"] {
             let prior = previous(f.head("master"), DraftState::Closed);
             let result = f.checkout.propose("master", branch, Some(prior));
             assert!(result.unwrap_err().contains("closed without merging"));

@@ -17,7 +17,6 @@ use crate::checkpoint::Checkpoint;
 use crate::checkpoint::HistoryCheckpoint;
 use crate::github::{DraftState, GitHub, Issue, LISTED_COMMITS, NewPull, short};
 use crate::history_review::{HistoryProposal, Revision, workflow_details};
-use crate::pin::{self, Bump};
 use crate::source_port;
 use crate::watched::{Apply, Entry, Kind, Mode, property};
 use crate::workflow_review::Review;
@@ -52,7 +51,6 @@ pub fn run(gh: &impl GitHub, work: &impl Workspace, fallback: &str, entries: &[E
                 reviewed,
                 bootstrap_after,
             } => watch.history(entry, reviewed, bootstrap_after.as_deref()),
-            Mode::Pin { package } => watch.pin(entry, package),
             Mode::Merge => watch.merge(entry),
         };
         match result {
@@ -439,88 +437,6 @@ impl<G: GitHub, W: Workspace> Watch<'_, G, W> {
         ))
     }
 
-    /// Moves a pinned entry's pin in a pull request and returns its summary line.
-    fn pin(&self, entry: &Entry, package: &str) -> Result<String, String> {
-        let current = self.current(entry)?;
-        let base = self.gh.default_branch(&entry.target)?;
-        let manifest = self.gh.file(&entry.target, pin::MANIFEST, &base)?;
-        let pinned = pin::pinned(&manifest, &entry.source).ok_or_else(|| {
-            format!(
-                "{} {} pins no commit of {}",
-                entry.target,
-                pin::MANIFEST,
-                entry.source
-            )
-        })?;
-
-        // Pinned at the head: reviewed
-        if pinned == current {
-            let comment = format!("{} pins {current}.", entry.target);
-            self.close(entry, &self.issues(entry)?, &comment)?;
-            return Ok(format!("{}: nothing new", entry.label()));
-        }
-
-        // An open pull request already at the head
-        let branch = entry.branch();
-        let title = pin::title(package, &entry.source, &current);
-        let open = self.gh.open_pull(&entry.target, &branch)?;
-        if let Some(pull) = open.as_ref().filter(|pull| pull.title == title) {
-            return Ok(format!(
-                "{}: new ({current}), pull request {} is up to date",
-                entry.label(),
-                pull.html_url
-            ));
-        }
-
-        // Move the pin: on the open pull request's branch, else on the default branch
-        let (start, push) = match &open {
-            Some(_) => (branch.as_str(), Push::Update),
-            None => {
-                let prior = self.gh.previous_pull(&entry.target, &branch)?;
-                (base.as_str(), Push::proposal(&base, prior)?)
-            }
-        };
-        self.work.checkout(&entry.target, start)?;
-        let moved = pin::set(&self.work.read(pin::MANIFEST)?, &entry.source, &current)?;
-        self.work.write(pin::MANIFEST, &moved)?;
-        self.work.lock(package)?;
-        self.work.push(&branch, &title, push)?;
-
-        // Open or update the pull request
-        let cmp = self.gh.compare(&entry.source, &pinned, &current)?;
-        let body = pin::body(&Bump {
-            package,
-            source: &entry.source,
-            rev: &entry.rev,
-            from: &pinned,
-            to: &current,
-            branch: &branch,
-            compare: &cmp,
-        });
-        let url = match open {
-            Some(pull) => {
-                self.gh
-                    .edit_pull(&entry.target, pull.number, &title, &body)?;
-                pull.html_url
-            }
-            None => {
-                let new = NewPull {
-                    draft: false,
-                    base,
-                    head: branch,
-                    title,
-                    body,
-                };
-                self.gh.create_pull(&entry.target, &new)?
-            }
-        };
-        self.close(entry, &self.issues(entry)?, &format!("Moved to {url}."))?;
-        Ok(format!(
-            "{}: new ({current}), pull request {url}",
-            entry.label()
-        ))
-    }
-
     /// A merged entry: the sync job opens its pull request.
     fn merge(&self, entry: &Entry) -> Result<String, String> {
         let branch = entry.branch();
@@ -871,9 +787,7 @@ mod tests {
     /// A checkout in memory: files by path, and what was done to it.
     #[derive(Default)]
     struct Work {
-        files: RefCell<HashMap<String, String>>,
         /// The Cargo.toml every checkout starts with.
-        manifest: String,
         existing_head: Option<String>,
         changing_branch: RefCell<std::collections::VecDeque<Option<String>>>,
         workflows: HashMap<String, crate::workflow_review::WorkflowChange>,
@@ -936,31 +850,18 @@ mod tests {
             })
         }
         fn checkout(&self, repo: &str, branch: &str) -> Result<(), String> {
-            let mut files = self.files.borrow_mut();
-            files.clear();
-            files.insert(pin::MANIFEST.into(), self.manifest.clone());
             self.log
                 .borrow_mut()
                 .push(format!("checkout {repo} {branch}"));
             Ok(())
         }
 
-        fn read(&self, path: &str) -> Result<String, String> {
-            self.files
-                .borrow()
-                .get(path)
-                .cloned()
-                .ok_or_else(|| format!("{path}: missing"))
+        fn read(&self, _: &str) -> Result<String, String> {
+            unreachable!()
         }
 
-        fn write(&self, path: &str, text: &str) -> Result<(), String> {
-            self.files.borrow_mut().insert(path.into(), text.into());
-            Ok(())
-        }
-
-        fn lock(&self, package: &str) -> Result<(), String> {
-            self.log.borrow_mut().push(format!("lock {package}"));
-            Ok(())
+        fn write(&self, _: &str, _: &str) -> Result<(), String> {
+            unreachable!()
         }
 
         fn push(&self, branch: &str, message: &str, push: Push) -> Result<(), String> {
@@ -1730,171 +1631,6 @@ mod tests {
             .body(&entry, "0.1.77", "0.1.78", Home::Target)
             .unwrap();
         assert!(body.contains("Upstream version is now `0.1.78` (reviewed: `0.1.77`)."));
-    }
-
-    const FSRS: &str = "open-spaced-repetition/fsrs-rs";
-    const FSRS_BRANCH: &str = "sync/open-spaced-repetition/fsrs-rs-main";
-
-    fn manifest(commit: &str) -> String {
-        format!(
-            "[workspace.dependencies.fsrs]\ngit = \"https://github.com/{FSRS}.git\"\nrev = \"{commit}\"\n"
-        )
-    }
-
-    /// GitHub with fsrs-rs at NEW and AnkiQuest-Anki pinning `pinned`.
-    fn pinned_at(pinned: &str) -> (Fake, Work, Entry) {
-        let mut gh = Fake::default();
-        gh.heads.insert(format!("{FSRS}@main"), NEW.into());
-        gh.files
-            .insert(format!("{ANKI}/Cargo.toml"), manifest(pinned));
-        let work = Work {
-            manifest: manifest(pinned),
-            ..Work::default()
-        };
-        let entry = with_mode(
-            FSRS,
-            ANKI,
-            Mode::Pin {
-                package: "fsrs".into(),
-            },
-        );
-        (gh, work, entry)
-    }
-
-    #[test]
-    fn pin_at_the_head_is_reviewed() {
-        let (mut gh, work, entry) = pinned_at(NEW);
-        gh.no_issues.insert(ANKI.into());
-        gh.issues.borrow_mut().insert(
-            SYNC.into(),
-            vec![issue(
-                4,
-                &format!("New upstream changes: {FSRS} main for {ANKI}"),
-            )],
-        );
-
-        let summary = run(&gh, &work, SYNC, &[entry]);
-
-        assert_eq!(summary.lines, vec![format!("{FSRS} main: nothing new")]);
-        assert_eq!(
-            gh.writes(),
-            vec![format!("close {SYNC}#4: {ANKI} pins {NEW}.")]
-        );
-        assert_eq!(work.log(), Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_closed_pin_stays_held() {
-        let (mut gh, work, entry) = pinned_at(OLD);
-        gh.drafts.insert(
-            FSRS_BRANCH.into(),
-            DraftPull {
-                base: "master".into(),
-                head: OLD.into(),
-                url: "closed".into(),
-                state: DraftState::Closed,
-            },
-        );
-        let summary = run(&gh, &work, SYNC, &[entry]);
-        assert!(summary.failures[0].1.contains("closed without merging"));
-        assert!(work.log().is_empty());
-        assert!(gh.writes().is_empty());
-    }
-
-    #[test]
-    fn new_commit_opens_a_pin_pull_request() {
-        let (gh, work, entry) = pinned_at(OLD);
-
-        let summary = run(&gh, &work, SYNC, std::slice::from_ref(&entry));
-
-        let title = "chore(deps): bump fsrs to open-spaced-repetition/fsrs-rs 617683ad03";
-        assert_eq!(summary.failures, vec![]);
-        assert_eq!(
-            work.log(),
-            vec![
-                format!("checkout {ANKI} master"),
-                "lock fsrs".to_owned(),
-                format!("push {FSRS_BRANCH} Replace: {title}"),
-            ]
-        );
-        assert_eq!(work.read("Cargo.toml").unwrap(), manifest(NEW));
-        assert_eq!(
-            gh.writes(),
-            vec![format!("pull {ANKI} master <- {FSRS_BRANCH}: {title}")]
-        );
-        assert_eq!(
-            summary.lines,
-            vec![format!(
-                "{FSRS} main: new ({NEW}), pull request https://github.com/{ANKI}/pull/200"
-            )]
-        );
-
-        // The next run finds the pull request at the head and leaves it
-        let summary = run(&gh, &work, SYNC, &[entry]);
-        assert!(summary.lines[0].ends_with(
-            "pull request https://github.com/AnkiQuest/AnkiQuest-Anki/pull/200 is up to date"
-        ));
-        assert_eq!(work.log().len(), 3);
-    }
-
-    #[test]
-    fn newer_commit_moves_the_open_pull_request() {
-        let (gh, work, entry) = pinned_at(OLD);
-        gh.pulls.borrow_mut().insert(
-            format!("{ANKI}:{FSRS_BRANCH}"),
-            Pull {
-                number: 9,
-                title: "chore(deps): bump fsrs to open-spaced-repetition/fsrs-rs 1111111111".into(),
-                html_url: format!("https://github.com/{ANKI}/pull/9"),
-            },
-        );
-
-        let summary = run(&gh, &work, SYNC, &[entry]);
-
-        let title = "chore(deps): bump fsrs to open-spaced-repetition/fsrs-rs 617683ad03";
-        assert_eq!(summary.failures, vec![]);
-        assert_eq!(
-            work.log(),
-            vec![
-                format!("checkout {ANKI} {FSRS_BRANCH}"),
-                "lock fsrs".to_owned(),
-                format!("push {FSRS_BRANCH} Update: {title}"),
-            ]
-        );
-        assert_eq!(gh.writes(), vec![format!("edit pull {ANKI}#9: {title}")]);
-    }
-
-    #[test]
-    fn pin_moves_a_ported_issue() {
-        let (gh, work, entry) = pinned_at(OLD);
-        gh.issues.borrow_mut().insert(
-            ANKI.into(),
-            vec![issue(5, &format!("New upstream changes: {FSRS} main"))],
-        );
-
-        run(&gh, &work, SYNC, &[entry]);
-
-        assert_eq!(
-            gh.writes()[1],
-            format!("close {ANKI}#5: Moved to https://github.com/{ANKI}/pull/200.")
-        );
-    }
-
-    #[test]
-    fn target_without_the_pin_fails() {
-        let (mut gh, work, entry) = pinned_at(OLD);
-        gh.files.insert(format!("{ANKI}/Cargo.toml"), String::new());
-
-        let summary = run(&gh, &work, SYNC, &[entry]);
-
-        assert_eq!(
-            summary.failures,
-            vec![(
-                format!("{FSRS} main"),
-                format!("{ANKI} Cargo.toml pins no commit of {FSRS}")
-            )]
-        );
-        assert_eq!(gh.writes(), Vec::<String>::new());
     }
 
     #[test]

@@ -5,10 +5,9 @@ import {readFileSync} from 'node:fs';
 import {test} from 'node:test';
 
 // The disposable bare-remote tests in source-watch cover the Git decisions.
-// Keep both workflow callers on that path when no pull request is open.
+// Keep the workflow caller on that path when no pull request is open.
 for (const [job, open, proposal] of [
   ['sync', '$OPEN', 'source-watch propose "$FORK" "$BRANCH" "$SYNC" .'],
-  ['backend-bump', '$open', 'source-watch propose "$repo" "$base" backend-bump app'],
 ]) {
   test(`${job} preserves existing proposal branches`, () => {
     const file = new URL(`../.github/workflows/${job}.yml`, import.meta.url);

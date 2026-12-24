@@ -43,7 +43,6 @@ mod history_review;
 mod land;
 mod matrix;
 mod mirror;
-mod pin;
 mod report;
 mod source_port;
 mod watched;

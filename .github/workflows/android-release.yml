@@ -218,16 +218,16 @@ jobs:
         with:
           distribution: ${{ inputs.java-distribution }}
           java-version: ${{ inputs.java-version }}
-      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         if: inputs.build == 'gradle' && inputs.shell == 'runner'
         with:
           cache-provider: basic
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         if: ${{ inputs.build == 'gradle' && inputs.shell == 'nix' }}
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2.24.0
         if: inputs.build == 'flutter'
         with:
           channel: stable
@@ -272,10 +272,12 @@ jobs:
             printf '%s\n' "$LOCAL_PROPERTIES" >> local.properties
           fi
           # ARGS is split into words on purpose: it holds several arguments.
-          # shellcheck disable=SC2086
+          # The dev shell replaces GRADLE_OPTS with its own, so add the retries inside it.
+          # shellcheck disable=SC2086,SC2016
           case "$SHELL_KIND" in
             runner) ./gradlew "$TASK" $ARGS --no-daemon ;;
-            nix) nix develop -c ./gradlew "$TASK" $ARGS --no-daemon ;;
+            nix) RETRIES="$GRADLE_OPTS" nix develop -c bash -c 'GRADLE_OPTS="${GRADLE_OPTS:-} $RETRIES" ./gradlew "$@"' _ \
+              "$TASK" $ARGS --no-daemon ;;
             *) echo "::error::shell must be runner or nix"; exit 1 ;;
           esac
 
